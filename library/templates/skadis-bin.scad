@@ -16,7 +16,7 @@ inside = [max(inner_width, 15), max(inner_depth, 10), max(inner_height, 15)];
 outside = [inside[0] + 2 * wall, inside[1] + wall + back, inside[2] + floor];
 rounding = max(0.01, min(corner_radius, inside[0] / 2 - 0.5, inside[1] - 0.5));
 cutout = min(max(front_cutout_depth, 0), inside[2] - 8);
-hooks_below_top = 12;
+hooks_below_top = 10 + 2;
 
 module footprint(width, depth, front_rounding) {
   hull() {
