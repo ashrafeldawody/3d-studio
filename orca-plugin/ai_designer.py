@@ -592,6 +592,13 @@ OVERHANG_NORMAL_Z = -(math.sqrt(0.5) + 0.005)
 OVERHANG_CLEARANCE = 0.3
 OVERHANG_NOTE_MM2 = 5
 OVERHANG_WARNING_MM2 = 25
+SHORT_OVERHANG_REACH = 5
+BRIDGE_REACH = 10
+BRIDGE_HELD_SHARE = 0.6
+HELD_DROP = 0.01
+SLIVER_WIDTH = 0.05
+FACES_THE_OVERHANG = 0.1
+SLIVERS_LOOKED_PAST = 64
 CONTACT_WARNING_MM2 = 60
 CONTACT_FOOTPRINT_SHARE = 0.03
 CONTACT_TALL_MM = 20
@@ -797,6 +804,105 @@ def thinnest_wall(grid, facts, reach):
     return (thickness, where) if math.isfinite(thickness) else (None, None)
 
 
+def side_key(a, b):
+    return (a, b) if a < b else (b, a)
+
+
+def is_sliver(mesh, corners, area):
+    points = [mesh["vertices"][corner] for corner in corners]
+    longest = max(math.dist(points[position], points[(position + 1) % 3]) for position in range(3))
+    return longest == 0 or 2 * area / longest < SLIVER_WIDTH
+
+
+def held_from_below(mesh, facts, faces, start, side):
+    seen = set()
+    waiting = [start]
+    while waiting and len(seen) < SLIVERS_LOOKED_PAST:
+        for index in faces.get(waiting.pop(), ()):
+            if index in seen:
+                continue
+            seen.add(index)
+            corners = mesh["triangles"][index]
+            normal, area, _ = facts[index]
+            if is_sliver(mesh, corners, area):
+                waiting += [side_key(corners[position], corners[(position + 1) % 3]) for position in range(3)]
+                continue
+            lowest = min(mesh["vertices"][corner][2] for corner in corners)
+            if lowest < side["lowest"] - HELD_DROP and normal[0] * side["inward"][0] + normal[1] * side["inward"][1] > FACES_THE_OVERHANG:
+                return True
+    return False
+
+
+def towards_third_corner(start, end, third):
+    along = [end[axis] - start[axis] for axis in range(3)]
+    across = [third[axis] - start[axis] for axis in range(3)]
+    share = dot(across, along) / (dot(along, along) or 1)
+    x = across[0] - along[0] * share
+    y = across[1] - along[1] * share
+    size = math.hypot(x, y) or 1
+    return (x / size, y / size)
+
+
+def far_reaching_area(mesh, facts, hanging_areas):
+    parent = {}
+
+    def find(node):
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    triangles = mesh["triangles"]
+    vertices = mesh["vertices"]
+    for index in hanging_areas:
+        a, b, c = triangles[index]
+        root = find(a)
+        parent[find(b)] = root
+        parent[find(c)] = root
+    areas = {}
+    sides = {}
+    for index, area in hanging_areas.items():
+        corners = triangles[index]
+        areas[find(corners[0])] = areas.get(find(corners[0]), 0.0) + area
+        for position in range(3):
+            a, b, c = corners[position], corners[(position + 1) % 3], corners[(position + 2) % 3]
+            key = side_key(a, b)
+            if key in sides:
+                sides[key]["uses"] += 1
+                continue
+            sides[key] = {
+                "uses": 1,
+                "length": math.dist(vertices[a], vertices[b]),
+                "lowest": min(vertices[a][2], vertices[b][2]),
+                "inward": towards_third_corner(vertices[a], vertices[b], vertices[c]),
+                "corner": a,
+            }
+    outline = {key: side for key, side in sides.items() if side["uses"] == 1}
+    on_outline = {corner for key in outline for corner in key}
+    faces = {}
+    for index, corners in enumerate(triangles):
+        if index in hanging_areas or not (corners[0] in on_outline or corners[1] in on_outline or corners[2] in on_outline):
+            continue
+        for position in range(3):
+            faces.setdefault(side_key(corners[position], corners[(position + 1) % 3]), []).append(index)
+    lengths = {}
+    held = {}
+    for key, side in outline.items():
+        region = find(side["corner"])
+        lengths[region] = lengths.get(region, 0.0) + side["length"]
+        if held_from_below(mesh, facts, faces, key, side):
+            held[region] = held.get(region, 0.0) + side["length"]
+
+    def reaches_far(region, area):
+        if held.get(region, 0.0) <= 0:
+            return True
+        limit = BRIDGE_REACH if held[region] >= lengths[region] * BRIDGE_HELD_SHARE else SHORT_OVERHANG_REACH
+        return area / held[region] > limit
+
+    return sum(area for region, area in areas.items() if reaches_far(region, area))
+
+
 def plain_number(value, digits):
     text = f"{round(value, digits):.{digits}f}"
     return text.rstrip("0").rstrip(".") if "." in text else text
@@ -822,10 +928,10 @@ def print_issues(found, height, footprint, wall_limit):
         issues.append({"kind": "bedContact", "severity": "warning", "text": "Nothing flat touches the plate, so the print has nothing to stick to. Give it a flat base, or turn it so a flat side faces down."})
     elif height > CONTACT_TALL_MM and (contact < CONTACT_WARNING_MM2 or contact < footprint * CONTACT_FOOTPRINT_SHARE):
         issues.append({"kind": "bedContact", "severity": "warning", "text": f"Only {describe_area(contact)} touches the plate, so it may come loose while printing. Add a brim or a wider flat base."})
-    if overhang > OVERHANG_WARNING_MM2:
+    if found["far_reaching_overhang_mm2"] > OVERHANG_WARNING_MM2:
         issues.append({"kind": "overhang", "severity": "warning", "text": f"About {describe_area(overhang)} hangs in the air with nothing under it. It needs supports, or the part could be turned over.", "at": found["overhang_at"]})
     elif overhang >= OVERHANG_NOTE_MM2:
-        issues.append({"kind": "overhang", "severity": "note", "text": f"About {describe_area(overhang)} hangs in the air with nothing under it. An area this small usually prints fine, but its underside may look rough.", "at": found["overhang_at"]})
+        issues.append({"kind": "overhang", "severity": "note", "text": f"About {describe_area(overhang)} hangs in the air with nothing under it. It only reaches out a little, so it usually prints fine, but its underside may look rough.", "at": found["overhang_at"]})
     if thinnest is not None and thinnest < wall_limit:
         issues.append({"kind": "thinWall", "severity": "warning", "text": f"Some walls are only {plain_number(thinnest, 2)} mm thick, thinner than two printed lines ({plain_number(wall_limit, 2)} mm). They may not print or will be fragile.", "at": found["thin_wall_at"]})
     if found["height_to_base"] > TALL_RATIO:
@@ -836,7 +942,7 @@ def print_issues(found, height, footprint, wall_limit):
 def check_printability(mesh, nozzle=0.4):
     vertices = mesh["vertices"]
     triangles = mesh["triangles"]
-    found = {"bed_contact_mm2": 0, "overhang_mm2": 0, "overhang_at": None, "floating_pieces": 0, "thinnest_wall_mm": None, "thin_wall_at": None, "height_to_base": 0, "issues": []}
+    found = {"bed_contact_mm2": 0, "overhang_mm2": 0, "far_reaching_overhang_mm2": 0, "overhang_at": None, "floating_pieces": 0, "thinnest_wall_mm": None, "thin_wall_at": None, "height_to_base": 0, "issues": []}
     if not triangles:
         return found
     low, high = mesh_bounds(mesh)
@@ -866,6 +972,7 @@ def check_printability(mesh, nozzle=0.4):
             hanging.append(index)
     overhang = 0.0
     weighted = [0.0, 0.0, 0.0]
+    hanging_areas = {}
     for index in hanging:
         corners = tuple(vertices[corner] for corner in triangles[index])
         center = tuple(sum(corner[axis] for corner in corners) / 3 for axis in range(3))
@@ -873,6 +980,7 @@ def check_printability(mesh, nozzle=0.4):
         if not free:
             continue
         area = facts[index][1] * len(free) / sampled
+        hanging_areas[index] = area
         overhang += area
         for axis in range(3):
             weighted[axis] += area * sum(point[axis] for point in free) / len(free)
@@ -882,6 +990,7 @@ def check_printability(mesh, nozzle=0.4):
         {
             "bed_contact_mm2": round(contact, 1),
             "overhang_mm2": round(overhang, 1),
+            "far_reaching_overhang_mm2": round(far_reaching_area(mesh, facts, hanging_areas), 1),
             "overhang_at": [round(value / overhang, 2) for value in weighted] if overhang > 0 else None,
             "floating_pieces": floating_shells(shell_groups(mesh), lowest),
             "thinnest_wall_mm": None if thinnest is None else round(thinnest, 2),
@@ -1510,6 +1619,13 @@ def decode_data_url(data_url):
         return None
 
 
+def modified_time(path):
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
 def unique_path(folder, name):
     safe = re.sub(r"[^\w.\- ]+", "-", Path(name).name).strip(" .") or "file"
     stem, suffix = Path(safe).stem or "file", Path(safe).suffix
@@ -1558,6 +1674,9 @@ class Session:
         self.stopping = False
         self.templates = None
         self.asked_for_openscad = False
+        self.idle = threading.Event()
+        self.idle.set()
+        self.saving = threading.Lock()
         self.reset_design()
 
     def reset_design(self):
@@ -1654,9 +1773,10 @@ class Session:
             "source": self.source,
             "slice": self.slice,
         }
-        draft = self.folder / "chat.json.new"
-        draft.write_text(json.dumps(state), encoding="utf-8")
-        os.replace(draft, self.chat_file())
+        with self.saving:
+            draft = self.folder / "chat.json.new"
+            draft.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(draft, self.chat_file())
 
     def load_design(self, folder):
         self.reset_design()
@@ -1717,7 +1837,7 @@ class Session:
                 state = {}
             if not state.get("messages") and not state.get("versions") and folder != self.folder:
                 continue
-            listed.append({"id": folder.name, "title": state.get("title") or "Untitled design", "time": (folder / "chat.json").stat().st_mtime, "current": folder == self.folder})
+            listed.append({"id": folder.name, "title": state.get("title") or "Untitled design", "time": modified_time(folder / "chat.json"), "current": folder == self.folder})
         return listed[:40]
 
     def scad_path(self):
@@ -1838,6 +1958,7 @@ class Session:
             return False
         self.stopping = False
         self.busy = True
+        self.idle.clear()
         self.started = time.time()
         self.set_status(status)
 
@@ -1854,6 +1975,7 @@ class Session:
                 self.save()
                 self.busy = False
                 self.post_state()
+                self.idle.set()
 
         threading.Thread(target=guarded, daemon=True).start()
         return True

@@ -136,6 +136,32 @@ class PrintabilityTests(unittest.TestCase):
         self.assertEqual([designer.describe_area(value) for value in (4.26, 50.23, 99.6, 656.1)], ["4.3 mm²", "50 mm²", "100 mm²", "6.6 cm²"])
 
 
+@unittest.skipUnless(HAS_OPENSCAD, "OpenSCAD is not installed")
+class OverhangReachTests(unittest.TestCase):
+    def overhang_of(self, name, code):
+        folder = STORAGE / "reach" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / designer.SCAD_NAME).write_text(code, encoding="utf-8")
+        check = designer.render_design(OPENSCAD, folder, 1)["check"]
+        issue = next(entry for entry in check["issues"] if entry["kind"] == "overhang")
+        return round(check["overhang_mm2"]), issue["severity"]
+
+    def test_short_bridge_between_two_walls_is_a_note(self):
+        self.assertEqual(self.overhang_of("bridge", "cube([4, 20, 20]); translate([16, 0, 0]) cube([4, 20, 20]); translate([0, 0, 16]) cube([20, 20, 4]);"), (240, "note"))
+
+    def test_long_bridge_is_a_warning(self):
+        self.assertEqual(self.overhang_of("long", "cube([4, 20, 20]); translate([44, 0, 0]) cube([4, 20, 20]); translate([0, 0, 16]) cube([48, 20, 4]);"), (800, "warning"))
+
+    def test_shelf_from_one_wall_is_a_warning(self):
+        self.assertEqual(self.overhang_of("shelf", "cube([4, 20, 20]); translate([0, 0, 16]) cube([24, 20, 4]);"), (400, "warning"))
+
+    def test_narrow_lip_and_hole_ceiling_are_notes(self):
+        self.assertEqual(self.overhang_of("lip", "cube([4, 20, 20]); translate([0, 0, 16]) cube([7, 20, 4]);"), (60, "note"))
+        area, severity = self.overhang_of("ceiling", "difference() { cylinder(d = 30, h = 16, $fn = 64); translate([0, 0, -1]) cylinder(d = 7, h = 13, $fn = 48); }")
+        self.assertEqual(severity, "note")
+        self.assertAlmostEqual(area, 38, delta=2)
+
+
 class MeshFileTests(unittest.TestCase):
     def test_plate_file_round_trip_keeps_colours_as_paint(self):
         mesh = mesh_of(((0, 0, 0), (30, 20, 2)), ((5, 5, 2), (25, 15, 2.6)))
@@ -271,10 +297,7 @@ class AgentEventTests(unittest.TestCase):
 
 
 def wait_until_idle(session, timeout=240):
-    deadline = time.monotonic() + timeout
-    while session.busy and time.monotonic() < deadline:
-        time.sleep(0.05)
-    if session.busy:
+    if not session.idle.wait(timeout):
         raise AssertionError("the session did not finish in time")
 
 
@@ -358,9 +381,7 @@ class SessionTests(unittest.TestCase):
 
         self.session.write_code('difference() { import("assets/bracket.stl"); translate([0, 0, -1]) cylinder(d = 6, h = 20); }\n')
         facts = designer.printer_facts()
-        self.session.busy = True
         rendered = self.session.render_current("Hole", facts, self.session.settings())
-        self.session.busy = False
         self.assertTrue(rendered["ok"])
         replace = PLATER.calls[-1]
         self.assertEqual(replace[:2], ("replace_object", object_id))

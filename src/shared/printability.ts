@@ -11,6 +11,9 @@ export const PRINT_LIMITS = {
   wallLines: 2,
   overhangNoteMm2: 5,
   overhangWarningMm2: 25,
+  shortOverhangReachMm: 5,
+  bridgeReachMm: 10,
+  bridgeHeldShare: 0.6,
   bedContactMm2: 60,
   bedContactShare: 0.03,
   bedContactAboveHeightMm: 20,
@@ -34,6 +37,10 @@ const CELLS_PER_TRIANGLE = 2
 const MAX_ENTRIES_PER_TRIANGLE = 16
 const MAX_SHELLS_CHECKED = 4000
 const EDGE_SLACK = 1e-7
+const HELD_DROP_MM = 0.01
+const SLIVER_WIDTH_MM = 0.05
+const FACES_THE_OVERHANG = 0.1
+const SLIVERS_LOOKED_PAST = 64
 
 interface Surface {
   count: number
@@ -484,7 +491,146 @@ function measureBedContact(surface: Surface): BedContact {
 
 interface Overhang {
   area: number
+  farReachingArea: number
   at: Vector3 | null
+}
+
+const sideKeyOf = (welded: Welded, a: number, b: number): number => (a < b ? a * welded.vertexCount + b : b * welded.vertexCount + a)
+
+interface OutlineSide {
+  uses: number
+  length: number
+  lowest: number
+  inward: [number, number]
+  region: number
+  from: number
+  to: number
+}
+
+function towardsThirdCorner(surface: Surface, triangle: number, side: number): [number, number] {
+  const from = (triangle * 3 + side) * 3
+  const to = (triangle * 3 + ((side + 1) % 3)) * 3
+  const third = (triangle * 3 + ((side + 2) % 3)) * 3
+  const along = [surface.points[to] - surface.points[from], surface.points[to + 1] - surface.points[from + 1], surface.points[to + 2] - surface.points[from + 2]]
+  const across = [surface.points[third] - surface.points[from], surface.points[third + 1] - surface.points[from + 1], surface.points[third + 2] - surface.points[from + 2]]
+  const share = (across[0] * along[0] + across[1] * along[1] + across[2] * along[2]) / (along[0] ** 2 + along[1] ** 2 + along[2] ** 2 || 1)
+  const x = across[0] - along[0] * share
+  const y = across[1] - along[1] * share
+  const size = Math.hypot(x, y) || 1
+  return [x / size, y / size]
+}
+
+function outlineSides(surface: Surface, welded: Welded, hanging: number[], regionOf: (triangle: number) => number): Map<number, OutlineSide> {
+  const sides = new Map<number, OutlineSide>()
+  for (const triangle of hanging) {
+    for (let side = 0; side < 3; side++) {
+      const from = triangle * 3 + side
+      const to = triangle * 3 + ((side + 1) % 3)
+      const key = sideKeyOf(welded, welded.vertexOf[from], welded.vertexOf[to])
+      const known = sides.get(key)
+      if (known) {
+        known.uses++
+        continue
+      }
+      const length = Math.hypot(
+        surface.points[from * 3] - surface.points[to * 3],
+        surface.points[from * 3 + 1] - surface.points[to * 3 + 1],
+        surface.points[from * 3 + 2] - surface.points[to * 3 + 2]
+      )
+      const lowest = Math.min(surface.points[from * 3 + 2], surface.points[to * 3 + 2])
+      sides.set(key, {
+        uses: 1,
+        length,
+        lowest,
+        inward: towardsThirdCorner(surface, triangle, side),
+        region: regionOf(triangle),
+        from: welded.vertexOf[from],
+        to: welded.vertexOf[to]
+      })
+    }
+  }
+  sides.forEach((side, key) => {
+    if (side.uses !== 1) sides.delete(key)
+  })
+  return sides
+}
+
+function facesAroundOutline(surface: Surface, welded: Welded, hanging: number[], sides: Map<number, OutlineSide>): Map<number, number[]> {
+  const onOutline = new Uint8Array(welded.vertexCount)
+  sides.forEach((side) => {
+    onOutline[side.from] = 1
+    onOutline[side.to] = 1
+  })
+  const isHanging = new Uint8Array(surface.count)
+  for (const triangle of hanging) isHanging[triangle] = 1
+  const faces = new Map<number, number[]>()
+  for (let triangle = 0; triangle < surface.count; triangle++) {
+    if (isHanging[triangle]) continue
+    const corners = [welded.vertexOf[triangle * 3], welded.vertexOf[triangle * 3 + 1], welded.vertexOf[triangle * 3 + 2]]
+    if (!onOutline[corners[0]] && !onOutline[corners[1]] && !onOutline[corners[2]]) continue
+    for (let side = 0; side < 3; side++) {
+      const key = sideKeyOf(welded, corners[side], corners[(side + 1) % 3])
+      const known = faces.get(key)
+      if (known) known.push(triangle)
+      else faces.set(key, [triangle])
+    }
+  }
+  return faces
+}
+
+function isSliver(surface: Surface, triangle: number): boolean {
+  let longest = 0
+  for (let side = 0; side < 3; side++) {
+    const from = (triangle * 3 + side) * 3
+    const to = (triangle * 3 + ((side + 1) % 3)) * 3
+    longest = Math.max(longest, Math.hypot(surface.points[from] - surface.points[to], surface.points[from + 1] - surface.points[to + 1], surface.points[from + 2] - surface.points[to + 2]))
+  }
+  return longest === 0 || (2 * surface.areas[triangle]) / longest < SLIVER_WIDTH_MM
+}
+
+function heldFromBelow(surface: Surface, welded: Welded, faces: Map<number, number[]>, startKey: number, side: OutlineSide): boolean {
+  const seen = new Set<number>()
+  const waiting = [startKey]
+  while (waiting.length && seen.size < SLIVERS_LOOKED_PAST) {
+    for (const triangle of faces.get(waiting.pop()!) ?? []) {
+      if (seen.has(triangle)) continue
+      seen.add(triangle)
+      if (isSliver(surface, triangle)) {
+        for (let corner = 0; corner < 3; corner++) {
+          waiting.push(sideKeyOf(welded, welded.vertexOf[triangle * 3 + corner], welded.vertexOf[triangle * 3 + ((corner + 1) % 3)]))
+        }
+        continue
+      }
+      const lowest = Math.min(surface.points[triangle * 9 + 2], surface.points[triangle * 9 + 5], surface.points[triangle * 9 + 8])
+      const facesTheOverhang = surface.normals[triangle * 3] * side.inward[0] + surface.normals[triangle * 3 + 1] * side.inward[1] > FACES_THE_OVERHANG
+      if (lowest < side.lowest - HELD_DROP_MM && facesTheOverhang) return true
+    }
+  }
+  return false
+}
+
+interface Outline {
+  length: number
+  held: number
+}
+
+function regionOutlines(surface: Surface, welded: Welded, hanging: number[], regionOf: (triangle: number) => number): Map<number, Outline> {
+  const sides = outlineSides(surface, welded, hanging, regionOf)
+  const faces = facesAroundOutline(surface, welded, hanging, sides)
+  const outlines = new Map<number, Outline>()
+  sides.forEach((side, key) => {
+    const outline = outlines.get(side.region) ?? { length: 0, held: 0 }
+    outline.length += side.length
+    if (heldFromBelow(surface, welded, faces, key, side)) outline.held += side.length
+    outlines.set(side.region, outline)
+  })
+  return outlines
+}
+
+function reachesFar(area: number, outline: Outline | undefined): boolean {
+  if (!outline || outline.held <= 0) return true
+  const heldMostWayRound = outline.held >= outline.length * PRINT_LIMITS.bridgeHeldShare
+  return area / outline.held > (heldMostWayRound ? PRINT_LIMITS.bridgeReachMm : PRINT_LIMITS.shortOverhangReachMm)
 }
 
 function hangingTriangles(surface: Surface, grid: Grid): number[] {
@@ -501,7 +647,7 @@ function hangingTriangles(surface: Surface, grid: Grid): number[] {
 
 function measureOverhang(surface: Surface, grid: Grid, welded: Welded): Overhang {
   const hanging = hangingTriangles(surface, grid)
-  if (!hanging.length) return { area: 0, at: null }
+  if (!hanging.length) return { area: 0, farReachingArea: 0, at: null }
   const regions = groupByTouchingCorners(welded, hanging)
   const regionOf = (triangle: number): number => regions.find(welded.vertexOf[triangle * 3])
   const totals = new Map<number, { area: number; weighted: Vector3 }>()
@@ -522,6 +668,11 @@ function measureOverhang(surface: Surface, grid: Grid, welded: Welded): Overhang
       largestArea = total.area
     }
   })
+  const outlines = regionOutlines(surface, welded, hanging, regionOf)
+  let farReachingArea = 0
+  totals.forEach((total, region) => {
+    if (reachesFar(total.area, outlines.get(region))) farReachingArea += total.area
+  })
   const middle = totals.get(largest)!.weighted.map((value) => value / largestArea)
   let nearest = hanging[0]
   let nearestDistance = Infinity
@@ -534,7 +685,7 @@ function measureOverhang(surface: Surface, grid: Grid, welded: Welded): Overhang
       nearestDistance = distance
     }
   }
-  return { area, at: centerOf(surface, nearest) }
+  return { area, farReachingArea, at: centerOf(surface, nearest) }
 }
 
 interface Shell {
@@ -600,6 +751,7 @@ const describeArea = (mm2: number): string => (mm2 >= 100 ? `${roundTo(mm2 / 100
 
 interface Findings {
   check: Omit<PrintCheck, 'issues'>
+  farReachingOverhang: number
   floatingAt: Vector3 | null
   height: number
   footprint: number
@@ -634,11 +786,11 @@ function bedContactIssue({ check, height, footprint }: Findings): PrintIssue | n
   }
 }
 
-function overhangIssue({ check }: Findings): PrintIssue | null {
+function overhangIssue({ check, farReachingOverhang }: Findings): PrintIssue | null {
   const area = check.overhangMm2
   if (area < PRINT_LIMITS.overhangNoteMm2) return null
   const at = check.overhangAt ? { at: check.overhangAt } : {}
-  if (area > PRINT_LIMITS.overhangWarningMm2) {
+  if (farReachingOverhang > PRINT_LIMITS.overhangWarningMm2) {
     return {
       kind: 'overhang',
       severity: 'warning',
@@ -649,7 +801,7 @@ function overhangIssue({ check }: Findings): PrintIssue | null {
   return {
     kind: 'overhang',
     severity: 'note',
-    text: `About ${describeArea(area)} hangs in the air with nothing under it. An area this small usually prints fine, but its underside may look rough.`,
+    text: `About ${describeArea(area)} hangs in the air with nothing under it. It only reaches out a little, so it usually prints fine, but its underside may look rough.`,
     ...at
   }
 }
@@ -713,6 +865,7 @@ export function analysePrintability(triangles: TrianglePoints[], options: Printa
   }
   const findings: Findings = {
     check,
+    farReachingOverhang: overhang.farReachingArea,
     floatingAt: floating.length ? roundPoint(centerOf(surface, floating[0].lowestTriangle)) : null,
     height,
     footprint: (surface.max[0] - surface.min[0]) * (surface.max[1] - surface.min[1]),

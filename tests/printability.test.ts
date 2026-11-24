@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PRINT_LIMITS, analysePrintability, describePrintCheck, printFixRequest } from '@shared/printability'
 import type { PrintIssue, PrintIssueKind } from '@shared/types'
 import type { TrianglePoints } from '@shared/paint'
-import { box, cube, prism, signedVolume, sphere } from './helpers/meshes'
+import { box, cube, facingOutward, prism, signedVolume, sphere } from './helpers/meshes'
 
 const kinds = (issues: PrintIssue[]): PrintIssueKind[] => issues.map((issue) => issue.kind)
 
@@ -271,6 +271,9 @@ describe('analysePrintability', () => {
       wallLines: 2,
       overhangNoteMm2: 5,
       overhangWarningMm2: 25,
+      shortOverhangReachMm: 5,
+      bridgeReachMm: 10,
+      bridgeHeldShare: 0.6,
       bedContactMm2: 60,
       bedContactShare: 0.03,
       bedContactAboveHeightMm: 20,
@@ -320,5 +323,58 @@ describe('printFixRequest', () => {
     const lines = printFixRequest(issues).split('\n')
     expect(lines[0]).toBe('The print check found these problems with the model. Please fix them and keep everything else the same:')
     expect(lines.slice(1)).toEqual(issues.map((issue) => `- ${issue.text}`))
+  })
+})
+
+describe('how far an overhang reaches', () => {
+  const DEPTH = 20
+
+  const solid = (profile: [number, number][], caps: [number, number, number][]): TrianglePoints[] => {
+    const front = profile.map(([x, z]): [number, number, number] => [x, 0, z])
+    const back = profile.map(([x, z]): [number, number, number] => [x, DEPTH, z])
+    const triangles: TrianglePoints[] = []
+    for (const [a, b, c] of caps) {
+      triangles.push([front[a], front[b], front[c]])
+      triangles.push([back[a], back[c], back[b]])
+    }
+    profile.forEach((_, index) => {
+      const next = (index + 1) % profile.length
+      triangles.push([front[index], back[index], back[next]])
+      triangles.push([front[index], back[next], front[next]])
+    })
+    return facingOutward(triangles)
+  }
+
+  const wallWithShelf = (reach: number): TrianglePoints[] =>
+    solid(
+      [[0, 0], [4, 0], [4, 16], [4 + reach, 16], [4 + reach, 20], [0, 20]],
+      [[0, 1, 2], [0, 2, 5], [2, 3, 4], [2, 4, 5]]
+    )
+
+  const bridge = (span: number): TrianglePoints[] =>
+    solid(
+      [[0, 0], [4, 0], [4, 16], [4 + span, 16], [4 + span, 0], [8 + span, 0], [8 + span, 20], [0, 20]],
+      [[0, 1, 2], [0, 2, 7], [2, 3, 6], [2, 6, 7], [3, 4, 5], [3, 5, 6]]
+    )
+
+  const overhangOf = (triangles: TrianglePoints[]): { area: number; severity: PrintIssue['severity'] } => {
+    const check = analysePrintability(triangles)
+    return { area: check.overhangMm2, severity: issueOf(check.issues, 'overhang').severity }
+  }
+
+  it('treats a short bridge between two walls as a note', () => {
+    expect(overhangOf(bridge(12))).toEqual({ area: 240, severity: 'note' })
+  })
+
+  it('warns about a bridge that is too long', () => {
+    expect(overhangOf(bridge(40))).toEqual({ area: 800, severity: 'warning' })
+  })
+
+  it('warns about a shelf that sticks out from one wall', () => {
+    expect(overhangOf(wallWithShelf(20))).toEqual({ area: 400, severity: 'warning' })
+  })
+
+  it('treats a narrow lip as a note', () => {
+    expect(overhangOf(wallWithShelf(3))).toEqual({ area: 60, severity: 'note' })
   })
 })

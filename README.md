@@ -8,7 +8,9 @@ An open source desktop app for creating and editing 3D-printable models, by hand
 - **Click the part to change it**: a click drops a numbered pin and opens quick actions (Thicker, Thinner, Longer, Shorter, Wider, Add hole, Round edges, Remove this, Make stronger) with an amount in mm. The AI gets the exact spot and an annotated picture.
 - **Draw on the view** with a pen, attach **photos** (paste, drop or pick), and add notes to pins to explain anything more complex.
 - **The AI answers in plain language** and offers clickable next steps.
-- **Adjust sizes** with sliders for every named size in the design.
+- **Adjust sizes** with sliders for every named size in the design, with the right unit for lengths, angles and counts.
+- **Start from a ready-made design**: ten parametric starters (box with lid, wall hook, phone stand, name tag and more) open with sliders and need no AI.
+- **Print check**: every render says in plain words whether the part will print well (parts hanging in the air, too little touching the plate, walls too thin, floating pieces) and each warning has a "Fix with AI" button.
 - **Undo** any change with one click, and **Save for printing** straight to a slicer project.
 
 Switch to **Expert** for the code editor, the operations stack with 3D handles, history and render logs.
@@ -23,6 +25,8 @@ Switch to **Expert** for the code editor, the operations stack with 3D handles, 
 - **Import** STL and 3MF (PrusaSlicer, Bambu Studio, Orca multi-object files) and existing `.scad` files.
 - **Export** STL, 3MF, or a ready-to-slice **Snapmaker Orca / OrcaSlicer project** that uses the presets installed on your computer (printer, process, filaments with colours, objects per part, copies).
 - **History**: every save and every AI change is kept as a version you can restore.
+- **Hardware library**: every project gets `lib/hardware.scad` with correctly sized cut-outs for screws, nuts, heat-set inserts, magnets and bearings, and the AI is told to use them instead of guessing hole sizes.
+- **Fit-test piece**: one click asks for just the part that has to fit, so it prints in minutes before the whole thing.
 
 ## Requirements
 
@@ -53,6 +57,28 @@ npm run dist
 
 After `npm run build` you can open a project directly with `npx electron . "path/to/project"`.
 
+## OrcaSlicer panel (AI Designer)
+
+`orca-plugin/` holds the same designer as a panel docked inside OrcaSlicer, for people who would rather stay in the slicer:
+
+- Describe a part and it lands on the plate; each change replaces it in the same spot.
+- **Change an object that is already on the plate**: pick any loaded model and say what to change.
+- **Sizes** tab with sliders that update the plate with no AI call, **Print check** tab, and real **print time, filament and supports** from a background slice, which the AI can also ask for.
+- Photos, files and drawings made on a picture of the model; undo, redo, "go back" to any version; a list of past designs; the ready-made designs; Claude Code, Codex, Grok or Antigravity as the assistant.
+
+It needs a few extra plater calls that stock OrcaSlicer 2.5.2 does not have. They are in `orca-plugin/host/orcaslicer-2.5.2-plater.patch`:
+
+```bash
+git clone --depth 1 --branch v2.5.2 https://github.com/OrcaSlicer/OrcaSlicer orca
+cd orca && git apply /path/to/3d-studio/orca-plugin/host/orcaslicer-2.5.2-plater.patch
+build_win.bat -d && build_win.bat -s
+npm run plugin:install -- "<OrcaSlicer data folder>/orca_plugins/ai_designer"
+```
+
+On a stock build the panel still designs parts and hands them to the plate, without plate editing and slice numbers.
+
+`npm run plugin:test` runs the panel's tests without OrcaSlicer, and `npm run plugin:preview` writes screenshots of every panel screen in both themes.
+
 ## How projects work
 
 A project is a folder:
@@ -61,6 +87,7 @@ A project is a folder:
 my-part/
   model.scad          the model (edit by hand or with AI)
   assets/             imported meshes (STL), used with import("assets/name.stl")
+  lib/hardware.scad   screw, nut, insert, magnet and bearing cut-outs
   .studio/
     project.json      operations stack and selected part
     history/          saved versions
@@ -92,6 +119,9 @@ src/main        Electron main process: projects, OpenSCAD runner, mesh I/O, slic
 src/preload     safe bridge between the window and the main process
 src/renderer    React UI: code editor, three.js viewer, chat, operations, dialogs
 src/shared      types and the OpenSCAD source tools shared by both sides
+library         hardware.scad and the ready-made designs, shared with the OrcaSlicer panel
+orca-plugin     the AI Designer panel for OrcaSlicer, its host patch and tests
+tests           vitest tests for the pure code (npm test)
 ```
 
 ## License
