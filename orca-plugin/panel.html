@@ -1,0 +1,1132 @@
+<style>
+  :root {
+    --surface: color-mix(in srgb, var(--orca-fg) 5%, var(--orca-bg));
+    --surface-strong: color-mix(in srgb, var(--orca-fg) 10%, var(--orca-bg));
+    --line: color-mix(in srgb, var(--orca-fg) 14%, var(--orca-bg));
+    --accent-soft: color-mix(in srgb, var(--orca-accent) 16%, var(--orca-bg));
+    --warn: #e0a030;
+    --warn-soft: color-mix(in srgb, #e0a030 16%, var(--orca-bg));
+    --bad: #e05252;
+    --bad-soft: color-mix(in srgb, #e05252 14%, var(--orca-bg));
+    --good: #3fb37f;
+    --radius: 10px;
+    --picture: #1d1f21;
+  }
+  [data-orca-theme=light] { --picture: #f8f8f8; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 1.45; overflow: hidden; -webkit-font-smoothing: antialiased; }
+  svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 8px; padding: 6px 12px; font-weight: 500; transition: background .12s, border-color .12s, opacity .12s; }
+  button.ghost { background: transparent; color: var(--orca-fg); border-color: var(--line); }
+  button.ghost:hover { background: var(--surface-strong); filter: none; }
+  button.plain { background: transparent; color: var(--orca-fg); border-color: transparent; padding: 6px; }
+  button.plain:hover { background: var(--surface-strong); filter: none; }
+  button.plain:disabled { opacity: .3; }
+  button.chip { background: var(--surface); color: var(--orca-fg); border-color: var(--line); border-radius: 999px; padding: 5px 11px; font-size: 12px; font-weight: 400; text-align: left; }
+  button.chip:hover { border-color: var(--orca-accent); background: var(--accent-soft); filter: none; }
+  button.danger { background: transparent; color: var(--bad); border-color: var(--bad); }
+  .muted { color: var(--orca-muted); }
+  .hidden { display: none !important; }
+
+  header { display: flex; align-items: center; gap: 2px; padding: 6px 8px 6px 10px; border-bottom: 1px solid var(--line); }
+  #design-button { flex: 1; min-width: 0; justify-content: flex-start; background: transparent; color: var(--orca-fg); border-color: transparent; padding: 6px 8px; font-size: 14px; font-weight: 600; }
+  #design-button:hover { background: var(--surface-strong); filter: none; }
+  #design-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #design-button svg { width: 12px; height: 12px; opacity: .6; }
+
+  .banner { display: flex; gap: 8px; align-items: flex-start; margin: 8px 10px 0; padding: 8px 10px; border-radius: var(--radius); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); font-size: 12px; }
+  .banner svg { color: var(--warn); margin-top: 1px; }
+  .banner b { display: block; }
+
+  #stage { position: relative; margin: 8px 10px 0; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); background: var(--surface); }
+  #stage-image { display: block; width: 100%; height: 190px; object-fit: contain; cursor: zoom-in; background: var(--picture); }
+  #stage-picture { position: relative; }
+  #stage.small #stage-picture { display: none; }
+  #stage-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--orca-muted); font-size: 12px; pointer-events: none; }
+  #stage-bar { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border-top: 1px solid var(--line); font-size: 12px; }
+  #stage.small #stage-bar { border-top: 0; }
+  #stage-size { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .views { position: absolute; right: 8px; bottom: 8px; display: flex; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--orca-bg) 78%, transparent); backdrop-filter: blur(8px); box-shadow: 0 0 0 1px var(--line); }
+  .views button { background: transparent; border: 0; color: var(--orca-muted); padding: 2px 8px; font-size: 11px; border-radius: 6px; }
+  .views button:hover { color: var(--orca-fg); filter: none; }
+  .views button.on { background: var(--orca-accent); color: var(--orca-accent-fg); }
+  #stage-fold svg { transition: transform .15s; }
+  #stage.small #stage-fold svg { transform: rotate(180deg); }
+  .status-dot { display: inline-flex; align-items: center; gap: 5px; color: var(--good); font-size: 11px; white-space: nowrap; }
+  .status-dot::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
+  #add-to-plate { padding: 3px 10px; font-size: 12px; }
+
+  nav { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); }
+  nav button { background: transparent; color: var(--orca-muted); border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 6px 10px 7px; font-weight: 500; }
+  nav button:hover { color: var(--orca-fg); filter: none; }
+  nav button.on { color: var(--orca-fg); border-bottom-color: var(--orca-accent); }
+  .count { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--surface-strong); color: var(--orca-muted); }
+  .count.warn { background: var(--warn-soft); color: var(--warn); }
+  .count.good { background: color-mix(in srgb, var(--good) 16%, var(--orca-bg)); color: var(--good); }
+
+  .tab { flex: 1; min-height: 0; overflow-y: auto; }
+  #log { padding: 12px 10px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 92%; padding: 8px 11px; border-radius: 12px; word-wrap: break-word; overflow-wrap: anywhere; }
+  .msg.user { align-self: flex-end; background: var(--orca-accent); color: var(--orca-accent-fg); border-bottom-right-radius: 4px; }
+  .msg.assistant { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+  .msg.tool, .msg.info { align-self: flex-start; padding: 0 4px; color: var(--orca-muted); font-size: 12px; max-width: 100%; }
+  .msg.tool { display: flex; align-items: center; gap: 6px; }
+  .msg.tool::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: .6; flex: none; }
+  .msg.error { align-self: stretch; max-width: 100%; background: var(--bad-soft); border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent); white-space: pre-wrap; font-size: 12px; }
+  .msg.version { align-self: stretch; max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; background: transparent; border: 1px dashed var(--line); font-size: 12px; }
+  .msg.version svg { color: var(--orca-accent); }
+  .msg.version .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .msg.version .dims { color: var(--orca-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .msg.version button { padding: 2px 8px; font-size: 11px; }
+  .msg.version.current { border-style: solid; border-color: color-mix(in srgb, var(--orca-accent) 55%, transparent); background: var(--accent-soft); }
+  .msg.slice { align-self: stretch; max-width: 100%; background: var(--surface); border: 1px solid var(--line); }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .fact { padding: 3px 9px; border-radius: 999px; background: var(--surface-strong); font-size: 12px; }
+  .msg code { font-family: Consolas, Menlo, monospace; font-size: 12px; padding: 1px 4px; border-radius: 4px; background: var(--surface-strong); }
+  .msg.user code { background: rgba(255, 255, 255, .2); }
+  .msg ul { margin: 4px 0; padding-left: 18px; }
+  .msg .files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; font-size: 11px; opacity: .9; }
+  .msg .files span { padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, .2); }
+  .options { display: flex; flex-wrap: wrap; gap: 6px; align-self: flex-start; }
+
+  #empty { margin: auto 0; padding: 10px 6px 4px; }
+  #empty h2 { margin: 0 0 4px; font-size: 17px; text-align: center; }
+  #empty > p { margin: 0 0 12px; text-align: center; color: var(--orca-muted); }
+  #empty .options { justify-content: center; align-self: center; }
+  #empty h4 { margin: 18px 2px 8px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--orca-muted); font-weight: 600; }
+  #edit-plate { width: 100%; margin-top: 12px; padding: 9px 12px; justify-content: flex-start; }
+  #edit-plate small { display: block; font-weight: 400; color: var(--orca-muted); }
+  #edit-plate span { text-align: left; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  .card { display: block; padding: 0; background: var(--surface); color: var(--orca-fg); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; text-align: left; font-weight: 400; }
+  .card:hover { border-color: var(--orca-accent); filter: none; }
+  .card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--surface-strong); }
+  .card b { display: block; padding: 6px 8px 0; font-size: 12px; }
+  .card span { display: block; padding: 0 8px 7px; font-size: 11px; color: var(--orca-muted); }
+
+  #jump { position: absolute; left: 50%; transform: translateX(-50%); bottom: 8px; z-index: 2; box-shadow: 0 4px 14px rgba(0, 0, 0, .25); border-radius: 999px; font-size: 12px; padding: 4px 12px; }
+  #chat { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+  #working { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; color: var(--orca-muted); border-top: 1px solid var(--line); }
+  #working .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #working button { padding: 3px 10px; font-size: 12px; }
+  .spinner { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--orca-accent); animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  footer { padding: 8px 10px 10px; border-top: 1px solid var(--line); }
+  #working + footer { border-top: 0; padding-top: 2px; }
+  #attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .attachment { display: flex; align-items: center; gap: 6px; padding: 3px 4px 3px 3px; border-radius: 8px; background: var(--surface-strong); font-size: 11px; max-width: 100%; }
+  .attachment img { width: 28px; height: 28px; object-fit: cover; border-radius: 5px; }
+  .attachment .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; padding-left: 3px; }
+  .attachment button { padding: 2px; }
+  .attachment svg { width: 12px; height: 12px; }
+  .composer { display: flex; align-items: flex-end; gap: 4px; border: 1px solid var(--line); border-radius: 12px; padding: 4px; background: var(--surface); }
+  .composer:focus-within { border-color: var(--orca-accent); }
+  .composer textarea { flex: 1; min-width: 0; resize: none; border: 0; background: transparent; padding: 5px 4px; max-height: 120px; min-height: 30px; }
+  #send { padding: 7px; border-radius: 9px; }
+  body.dragging::after { content: "Drop to attach"; position: fixed; inset: 6px; z-index: 30; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--orca-accent); border-radius: 12px; background: color-mix(in srgb, var(--orca-bg) 88%, transparent); font-size: 15px; font-weight: 600; pointer-events: none; }
+
+  .pane { padding: 12px; }
+  .pane > .hint { margin: 0 0 12px; font-size: 12px; color: var(--orca-muted); }
+  .param { padding: 7px 0 9px; border-bottom: 1px solid var(--line); }
+  .param:last-child { border-bottom: 0; }
+  .param .row { display: flex; align-items: center; gap: 8px; }
+  .param .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .param input[type=number] { width: 68px; text-align: right; padding: 3px 6px; font-variant-numeric: tabular-nums; }
+  .param input[type=text] { flex: 1.4; min-width: 0; }
+  .param .unit { width: 22px; color: var(--orca-muted); font-size: 12px; }
+  .param input[type=range] { display: block; width: 100%; height: 16px; margin: 4px 0 0; padding: 0; border: 0; accent-color: var(--orca-accent); }
+  .switch { position: relative; width: 34px; height: 20px; flex: none; }
+  .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .switch i { position: absolute; inset: 0; border-radius: 999px; background: var(--surface-strong); border: 1px solid var(--line); transition: background .15s; pointer-events: none; }
+  .switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--orca-muted); transition: transform .15s, background .15s; }
+  .switch input:checked + i { background: var(--orca-accent); border-color: var(--orca-accent); }
+  .switch input:checked + i::after { transform: translateX(14px); background: #fff; }
+  .blank { padding: 28px 16px; text-align: center; color: var(--orca-muted); }
+
+  .verdict { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--radius); background: color-mix(in srgb, var(--good) 14%, var(--orca-bg)); border: 1px solid color-mix(in srgb, var(--good) 40%, transparent); }
+  .verdict svg { color: var(--good); }
+  .issue { display: flex; gap: 8px; padding: 9px 11px; border-radius: var(--radius); margin-bottom: 6px; background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
+  .issue svg { color: var(--warn); margin-top: 1px; }
+  .issue.note { background: var(--surface); border-color: var(--line); }
+  .issue.note svg { color: var(--orca-muted); }
+  .pane h4 { margin: 16px 0 8px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--orca-muted); font-weight: 600; }
+  .pane h4:first-child { margin-top: 0; }
+  .pane .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+  .sheet { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--orca-bg); }
+  .sheet > .top { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); }
+  .sheet > .top h3 { flex: 1; margin: 0; font-size: 14px; }
+  .sheet > .body { flex: 1; overflow-y: auto; padding: 12px; }
+  .sheet > .bottom { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 10px; margin-bottom: 6px; background: var(--surface); color: var(--orca-fg); border: 1px solid var(--line); border-radius: var(--radius); text-align: left; font-weight: 400; cursor: pointer; }
+  .item:hover { border-color: var(--orca-accent); }
+  .item.current { border-color: var(--orca-accent); background: var(--accent-soft); }
+  .item .text { flex: 1; min-width: 0; }
+  .item .text b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .item .text small { color: var(--orca-muted); }
+  .tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--orca-accent); white-space: nowrap; }
+  label.field { display: block; margin-bottom: 14px; }
+  label.field > span { display: block; margin-bottom: 4px; font-weight: 600; }
+  label.field small { display: block; margin-top: 4px; color: var(--orca-muted); }
+  label.field select, label.field input, label.field textarea { width: 100%; }
+  label.field textarea { height: 90px; resize: vertical; }
+
+  #menu { position: fixed; top: 40px; right: 8px; z-index: 15; display: flex; flex-direction: column; align-items: stretch; width: max-content; max-width: calc(100vw - 16px); min-width: 220px; padding: 4px; background: var(--orca-bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 28px rgba(0, 0, 0, .3); }
+  #menu button { justify-content: flex-start; background: transparent; color: var(--orca-fg); border: 0; padding: 7px 10px; font-weight: 400; }
+  #menu button:hover { background: var(--surface-strong); filter: none; }
+  #menu button:disabled { opacity: .4; }
+  #menu hr { margin: 4px 0; border-top-color: var(--line); }
+
+  #sketch-wrap { position: relative; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: #fff; touch-action: none; }
+  #sketch { display: block; width: 100%; cursor: crosshair; }
+  #lightbox { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .8); cursor: zoom-out; }
+  #lightbox img { max-width: 96%; max-height: 96%; border-radius: 8px; }
+</style>
+
+<svg style="display:none">
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 8"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Z"/><path d="m3 7 9 5 9-5"/><path d="M12 12v10"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3 2 20h20Z"/><path d="M12 10v4"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="m6 7 1 13h10l1-13"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+</svg>
+
+<header>
+  <button type="button" id="design-button" title="Your designs"><span id="design-title">New design</span><svg><use href="#i-down"/></svg></button>
+  <button type="button" id="undo" class="plain" title="Undo the last change"><svg><use href="#i-undo"/></svg></button>
+  <button type="button" id="redo" class="plain" title="Redo"><svg><use href="#i-redo"/></svg></button>
+  <button type="button" id="menu-button" class="plain" title="More"><svg><use href="#i-more"/></svg></button>
+</header>
+
+<div id="banners"></div>
+
+<section id="stage" class="hidden">
+  <div id="stage-picture">
+    <img id="stage-image" alt="Picture of the design">
+    <div id="stage-loading" class="hidden">Drawing this view…</div>
+    <span class="views" id="views">
+      <button type="button" data-view="3d" class="on">3D</button>
+      <button type="button" data-view="top">Top</button>
+      <button type="button" data-view="front">Front</button>
+      <button type="button" data-view="side">Side</button>
+    </span>
+  </div>
+  <div id="stage-bar">
+    <span id="stage-size"></span>
+    <span id="stage-placed"></span>
+    <button type="button" id="stage-fold" class="plain" title="Show or hide the picture"><svg><use href="#i-fold"/></svg></button>
+  </div>
+</section>
+
+<nav id="tabs">
+  <button type="button" data-tab="chat" class="on">Chat</button>
+  <button type="button" data-tab="sizes">Sizes <span class="count" id="sizes-count"></span></button>
+  <button type="button" data-tab="check">Print check <span class="count" id="check-count"></span></button>
+</nav>
+
+<div id="chat">
+  <div id="log" class="tab"></div>
+  <button type="button" id="jump" class="hidden">New messages ↓</button>
+  <div id="working" class="hidden"><span class="spinner"></span><span class="what" id="working-text"></span><span id="working-time"></span><button type="button" id="stop" class="ghost">Stop</button></div>
+  <footer>
+    <div id="attachments"></div>
+    <div class="composer">
+      <button type="button" id="attach" class="plain" title="Attach a photo, drawing or file"><svg><use href="#i-clip"/></svg></button>
+      <button type="button" id="draw" class="plain" title="Draw what you mean"><svg><use href="#i-pen"/></svg></button>
+      <textarea id="prompt" rows="1" placeholder="Describe the part you want to print"></textarea>
+      <button type="button" id="send" title="Send (Enter)"><svg><use href="#i-send"/></svg></button>
+    </div>
+    <input type="file" id="file" multiple hidden>
+  </footer>
+</div>
+<div id="sizes" class="tab pane hidden"></div>
+<div id="check" class="tab pane hidden"></div>
+
+<div id="menu" class="hidden">
+  <button type="button" data-action="new"><svg><use href="#i-plus"/></svg>New design</button>
+  <button type="button" data-action="objects"><svg><use href="#i-cube"/></svg>Change an object on the plate</button>
+  <button type="button" data-action="check_print"><svg><use href="#i-check"/></svg>Check print time and filament</button>
+  <hr>
+  <button type="button" data-action="export">Save the design files (.zip)</button>
+  <button type="button" data-action="open_folder">Open the design folder</button>
+  <hr>
+  <button type="button" data-action="settings">Settings</button>
+</div>
+
+<div id="sheet" class="sheet hidden">
+  <div class="top"><h3 id="sheet-title"></h3><button type="button" class="plain" id="sheet-close" title="Close"><svg><use href="#i-x"/></svg></button></div>
+  <div class="body" id="sheet-body"></div>
+  <div class="bottom hidden" id="sheet-bottom"></div>
+</div>
+
+<div id="lightbox" class="hidden"><img alt=""></div>
+
+<script>
+(function () {
+  const EXAMPLES = [
+    "A wall hook for headphones, held by two screws",
+    "A phone stand tilted 60 degrees",
+    "A name tag that says Sara, white letters on blue"
+  ];
+  const MAX_IMAGE_SIDE = 1600;
+  const MAX_FILE_BYTES = 30 * 1024 * 1024;
+
+  const state = {
+    design: { id: "", title: "" }, messages: [], busy: false, status: "", started: 0, preview: null, params: [],
+    can_undo: false, can_redo: false, designs: [], host: {}, settings: {}, providers: [], provider: "", openscad: true
+  };
+  let templates = [];
+  let attachments = [];
+  let tab = "chat";
+  let view = "3d";
+  let folded = false;
+  let stick = true;
+  let renderedKey = "";
+  let renderedCount = 0;
+  let sheet = "";
+  let sketchKey = "";
+  let repaintSketch = null;
+  const images = new Map();
+  const waiting = new Set();
+
+  const $ = (id) => document.getElementById(id);
+  const log = $("log");
+  const promptBox = $("prompt");
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#i-" + name);
+    svg.appendChild(use);
+    return svg;
+  }
+
+  function button(label, className, onClick) {
+    const node = el("button", className, label);
+    node.type = "button";
+    node.addEventListener("click", onClick);
+    return node;
+  }
+
+  function post(message) { orca.postMessage(message); }
+
+  function escapeHtml(value) {
+    const span = document.createElement("span");
+    span.textContent = value;
+    return span.innerHTML;
+  }
+
+  function inline(value) {
+    return escapeHtml(value).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  }
+
+  function rich(value) {
+    const blocks = [];
+    let list = null;
+    value.split("\n").forEach((line) => {
+      const bullet = /^\s*[-*•]\s+(.*)$/.exec(line);
+      if (bullet) {
+        if (!list) { list = []; blocks.push(list); }
+        list.push(bullet[1]);
+      } else {
+        list = null;
+        blocks.push(line);
+      }
+    });
+    return blocks.map((block, index) => {
+      if (Array.isArray(block)) return "<ul>" + block.map((item) => "<li>" + inline(item) + "</li>").join("") + "</ul>";
+      const next = blocks[index + 1];
+      return inline(block) + (index < blocks.length - 1 && !Array.isArray(next) ? "<br>" : "");
+    }).join("");
+  }
+
+  function splitOptions(text) {
+    const options = [];
+    const body = String(text || "").replace(/\[\[option:\s*([^\]]+)\]\]/g, (whole, label) => { options.push(label.trim()); return ""; });
+    return { body: body.trim(), options };
+  }
+
+  function optionRow(labels) {
+    const row = el("div", "options");
+    labels.forEach((label) => row.appendChild(button(label, "chip", () => send(label))));
+    return row;
+  }
+
+  function currentRevision() { return state.preview ? state.preview.revision : 0; }
+
+  function messageNode(message) {
+    if (message.role === "version") {
+      const node = el("div", "msg version" + (message.revision === currentRevision() ? " current" : ""));
+      node.dataset.revision = message.revision;
+      node.appendChild(icon("cube"));
+      node.appendChild(el("span", "what", message.text));
+      node.appendChild(el("span", "dims", message.size || ""));
+      if (message.revision === currentRevision()) node.appendChild(el("span", "tag", "Now"));
+      else {
+        const back = button("Go back", "ghost", () => post({ command: "restore", revision: message.revision }));
+        back.disabled = state.busy;
+        node.appendChild(back);
+      }
+      return node;
+    }
+    if (message.role === "slice") {
+      const node = el("div", "msg slice");
+      const facts = el("div", "facts");
+      message.text.split(" · ").forEach((fact) => facts.appendChild(el("span", "fact", fact)));
+      node.appendChild(facts);
+      return node;
+    }
+    const parts = splitOptions(message.text);
+    if (!parts.body && message.role !== "user") return null;
+    const node = el("div", "msg " + message.role);
+    if (message.role === "error") node.textContent = parts.body;
+    else node.innerHTML = rich(parts.body);
+    if (message.images && message.images.length) {
+      const files = el("div", "files");
+      message.images.forEach((name) => files.appendChild(el("span", "", name)));
+      node.appendChild(files);
+    }
+    return node;
+  }
+
+  function emptyState() {
+    const box = el("div", "");
+    box.id = "empty";
+    box.appendChild(el("h2", "", "What do you want to print?"));
+    box.appendChild(el("p", "", "Describe it in your own words. Add a photo or a quick drawing if it helps."));
+    box.appendChild(optionRow(EXAMPLES));
+    if (state.host.edit) {
+      const edit = button("", "ghost", openObjects);
+      edit.id = "edit-plate";
+      edit.appendChild(icon("cube"));
+      const words = el("span", "");
+      words.appendChild(document.createTextNode("Change an object on the plate"));
+      words.appendChild(el("small", "", "Pick any model you already loaded and say what to change"));
+      edit.appendChild(words);
+      box.appendChild(edit);
+    }
+    if (templates.length) {
+      box.appendChild(el("h4", "", "Or start from a ready-made design"));
+      const gallery = el("div", "gallery");
+      templates.forEach((template) => {
+        const card = button("", "card", () => post({ command: "template", id: template.id }));
+        if (template.image) {
+          const picture = el("img");
+          picture.src = template.image;
+          picture.alt = "";
+          card.appendChild(picture);
+        }
+        card.appendChild(el("b", "", template.title));
+        card.appendChild(el("span", "", template.summary));
+        gallery.appendChild(card);
+      });
+      box.appendChild(gallery);
+    }
+    return box;
+  }
+
+  function lastOptions() {
+    for (let index = state.messages.length - 1; index >= 0; index--) {
+      const message = state.messages[index];
+      if (message.role === "user") return [];
+      if (message.role === "assistant" || message.role === "info") {
+        const options = splitOptions(message.text).options;
+        if (options.length) return options;
+      }
+    }
+    return [];
+  }
+
+  function renderOptions() {
+    const old = log.querySelector(":scope > .options");
+    if (old) old.remove();
+    if (state.busy) return;
+    const options = lastOptions();
+    if (options.length) log.appendChild(optionRow(options));
+  }
+
+  function renderLog(force) {
+    const key = state.design.id + ":" + currentRevision() + ":" + templates.length + ":" + (state.host.edit ? 1 : 0);
+    const rebuild = force || key !== renderedKey || state.messages.length < renderedCount;
+    if (rebuild) {
+      log.innerHTML = "";
+      renderedCount = 0;
+      renderedKey = key;
+      if (!state.messages.length) log.appendChild(emptyState());
+    }
+    const old = log.querySelector(":scope > .options");
+    if (old) old.remove();
+    if (state.messages.length && log.querySelector("#empty")) log.innerHTML = "";
+    for (let index = renderedCount; index < state.messages.length; index++) {
+      const node = messageNode(state.messages[index]);
+      if (node) log.appendChild(node);
+    }
+    renderedCount = state.messages.length;
+    log.querySelectorAll(".msg.version button").forEach((node) => { node.disabled = state.busy; });
+    renderOptions();
+    if (!state.messages.length) log.scrollTop = 0;
+    else if (stick) log.scrollTop = log.scrollHeight;
+    else $("jump").classList.remove("hidden");
+  }
+
+  function imageKey() { return state.design.id + ":" + currentRevision() + ":" + view; }
+
+  function renderStage() {
+    const preview = state.preview;
+    $("stage").classList.toggle("hidden", !preview);
+    if (!preview) return;
+    $("stage").classList.toggle("small", folded);
+    $("stage-size").textContent = preview.size;
+    $("stage-size").title = preview.label;
+    const placed = $("stage-placed");
+    placed.innerHTML = "";
+    if (preview.placed) placed.appendChild(el("span", "status-dot", "On the plate"));
+    else {
+      const add = button("Add to plate", "", () => post({ command: "add_to_plate" }));
+      add.id = "add-to-plate";
+      add.disabled = state.busy;
+      placed.appendChild(add);
+    }
+    document.querySelectorAll("#views button").forEach((node) => node.classList.toggle("on", node.dataset.view === view));
+    const key = imageKey();
+    const picture = $("stage-image");
+    if (images.has(key)) {
+      const data = images.get(key);
+      if (data) picture.src = data;
+      $("stage-loading").classList.toggle("hidden", Boolean(data) || folded);
+      if (!data) $("stage-loading").textContent = "No picture for this view";
+    } else if (!folded) {
+      $("stage-loading").textContent = "Drawing this view…";
+      $("stage-loading").classList.remove("hidden");
+      if (!waiting.has(key)) {
+        waiting.add(key);
+        post({ command: "image", revision: preview.revision, view });
+      }
+    }
+  }
+
+  function formatValue(value) { return String(Math.round(value * 10000) / 10000); }
+
+  function renderSizes() {
+    const pane = $("sizes");
+    const shown = state.params;
+    $("sizes-count").textContent = shown.length || "";
+    $("sizes-count").classList.toggle("hidden", !shown.length);
+    if (tab !== "sizes") return;
+    pane.innerHTML = "";
+    if (!shown.length) {
+      pane.appendChild(el("div", "blank", state.preview ? "This design has no adjustable sizes yet. Ask in the chat to make something adjustable." : "Sizes you can drag will show up here once there is a design."));
+      return;
+    }
+    pane.appendChild(el("p", "hint", "Drag a slider or type a number. The part on the plate updates straight away, with no AI needed."));
+    shown.forEach((parameter) => {
+      const box = el("div", "param");
+      const row = el("div", "row");
+      const name = el("span", "name", parameter.label);
+      name.title = parameter.name;
+      row.appendChild(name);
+      const apply = (value) => post({ command: "set_param", name: parameter.name, value });
+      if (parameter.kind === "boolean") {
+        const wrap = el("label", "switch");
+        const input = el("input");
+        input.type = "checkbox";
+        input.checked = Boolean(parameter.value);
+        input.disabled = state.busy;
+        input.addEventListener("change", () => apply(input.checked));
+        wrap.appendChild(input);
+        wrap.appendChild(el("i"));
+        row.appendChild(wrap);
+        box.appendChild(row);
+      } else if (parameter.kind === "string") {
+        const input = el("input");
+        input.type = "text";
+        input.value = parameter.value;
+        input.disabled = state.busy;
+        input.addEventListener("change", () => apply(input.value));
+        input.addEventListener("keydown", (event) => { if (event.key === "Enter") input.blur(); });
+        row.appendChild(input);
+        box.appendChild(row);
+      } else {
+        const number = el("input");
+        number.type = "number";
+        number.step = parameter.step;
+        number.value = formatValue(parameter.value);
+        number.disabled = state.busy;
+        const range = el("input");
+        range.type = "range";
+        range.min = Math.min(parameter.min, parameter.value);
+        range.max = Math.max(parameter.max, parameter.value);
+        range.step = parameter.step;
+        range.value = parameter.value;
+        range.disabled = state.busy;
+        range.addEventListener("input", () => { number.value = formatValue(Number(range.value)); });
+        range.addEventListener("change", () => apply(Number(range.value)));
+        number.addEventListener("change", () => {
+          if (number.value === "" || Number.isNaN(Number(number.value))) { number.value = formatValue(parameter.value); return; }
+          apply(Number(number.value));
+        });
+        number.addEventListener("keydown", (event) => { if (event.key === "Enter") number.blur(); });
+        row.appendChild(number);
+        row.appendChild(el("span", "unit", parameter.unit));
+        box.appendChild(row);
+        box.appendChild(range);
+      }
+      pane.appendChild(box);
+    });
+  }
+
+  function issuesOf(preview) { return preview && preview.check ? preview.check.issues || [] : []; }
+
+  function renderCheck() {
+    const preview = state.preview;
+    const issues = issuesOf(preview);
+    const warnings = issues.filter((issue) => issue.severity === "warning").length + (preview && !preview.fits ? 1 : 0);
+    const badge = $("check-count");
+    badge.classList.toggle("hidden", !preview);
+    badge.classList.toggle("warn", warnings > 0);
+    badge.classList.toggle("good", Boolean(preview) && warnings === 0);
+    badge.textContent = warnings > 0 ? warnings : "✓";
+    if (tab !== "check") return;
+    const pane = $("check");
+    pane.innerHTML = "";
+    if (!preview) {
+      pane.appendChild(el("div", "blank", "Once there is a design, this checks whether it will print well."));
+      return;
+    }
+    pane.appendChild(el("h4", "", "Will it print?"));
+    if (!preview.fits) {
+      const big = el("div", "issue");
+      big.appendChild(icon("warn"));
+      big.appendChild(el("span", "", "It is bigger than your printer can print (" + preview.size + ")."));
+      pane.appendChild(big);
+    }
+    issues.forEach((issue) => {
+      const box = el("div", "issue" + (issue.severity === "note" ? " note" : ""));
+      box.appendChild(icon(issue.severity === "note" ? "info" : "warn"));
+      box.appendChild(el("span", "", issue.text));
+      pane.appendChild(box);
+    });
+    if (!issues.length && preview.fits) {
+      const fine = el("div", "verdict");
+      fine.appendChild(icon("check"));
+      fine.appendChild(el("span", "", "Looks printable: it sits flat, nothing hangs in the air and the walls are thick enough."));
+      pane.appendChild(fine);
+    } else {
+      const actions = el("div", "actions");
+      const problems = issues.map((issue) => issue.text).concat(preview.fits ? [] : ["It is bigger than the print volume."]);
+      const fix = button("Fix with AI", "", () => { setTab("chat"); send("Fix these print problems, changing the design as little as possible:\n- " + problems.join("\n- ")); });
+      fix.disabled = state.busy;
+      actions.appendChild(fix);
+      pane.appendChild(actions);
+    }
+    pane.appendChild(el("h4", "", "Print time and filament"));
+    if (preview.slice) {
+      const facts = el("div", "facts");
+      preview.slice.split(" · ").forEach((fact) => facts.appendChild(el("span", "fact", fact)));
+      pane.appendChild(facts);
+      pane.appendChild(el("p", "hint", "For everything on the plate, with the settings chosen in OrcaSlicer."));
+    } else if (state.host.slice) {
+      pane.appendChild(el("p", "hint", "Slices the plate with your current settings and shows the real numbers."));
+      const slice = button("Check print time", "ghost", () => post({ command: "check_print" }));
+      slice.disabled = state.busy || !preview.placed;
+      pane.appendChild(slice);
+      if (!preview.placed) pane.appendChild(el("p", "hint", "Add the design to the plate first."));
+    } else {
+      pane.appendChild(el("p", "hint", "Press Slice plate in OrcaSlicer to see the print time."));
+    }
+    pane.appendChild(el("h4", "", "Not sure it will fit?"));
+    pane.appendChild(el("p", "hint", "Print just the part that has to fit, in a few minutes, before printing the whole thing."));
+    const fit = button("Make a fit-test piece", "ghost", () => { setTab("chat"); send("Make a fit-test piece for the part that has to fit, so I can print it quickly before printing the whole thing."); });
+    fit.disabled = state.busy;
+    pane.appendChild(fit);
+  }
+
+  function renderBanners() {
+    const box = $("banners");
+    box.innerHTML = "";
+    const add = (title, text) => {
+      const banner = el("div", "banner");
+      banner.appendChild(icon("warn"));
+      const words = el("div", "");
+      words.appendChild(el("b", "", title));
+      words.appendChild(document.createTextNode(text));
+      banner.appendChild(words);
+      box.appendChild(banner);
+    };
+    if (!state.openscad) add("OpenSCAD is missing", "It is the free program that turns designs into 3D shapes. Install it from openscad.org/downloads.html, then reopen this panel.");
+    if (state.providers.length && !state.providers.some((provider) => provider.found)) add("No AI assistant found", "Install Claude Code or Codex and sign in, then reopen this panel. Ready-made designs and sliders work without it.");
+  }
+
+  function renderWorking() {
+    $("working").classList.toggle("hidden", !state.busy);
+    $("working-text").textContent = state.status || "Working";
+    $("send").disabled = state.busy;
+    $("undo").disabled = state.busy || !state.can_undo;
+    $("redo").disabled = state.busy || !state.can_redo;
+    tick();
+  }
+
+  function tick() {
+    if (!state.busy || !state.started) { $("working-time").textContent = ""; return; }
+    const seconds = Math.max(0, Math.round(Date.now() / 1000 - state.started));
+    $("working-time").textContent = seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " min " + (seconds % 60) + " s";
+  }
+  setInterval(tick, 1000);
+
+  function renderAll(force) {
+    $("design-title").textContent = state.design.title || "New design";
+    renderBanners();
+    renderStage();
+    renderWorking();
+    renderLog(force);
+    renderSizes();
+    renderCheck();
+    if (sheet === "designs") openDesigns();
+  }
+
+  function setTab(next) {
+    tab = next;
+    document.querySelectorAll("#tabs button").forEach((node) => node.classList.toggle("on", node.dataset.tab === tab));
+    $("chat").classList.toggle("hidden", tab !== "chat");
+    $("sizes").classList.toggle("hidden", tab !== "sizes");
+    $("check").classList.toggle("hidden", tab !== "check");
+    renderSizes();
+    renderCheck();
+    if (tab === "chat" && stick) log.scrollTop = log.scrollHeight;
+  }
+
+  function send(text) {
+    const value = (text || "").trim();
+    if ((!value && !attachments.length) || state.busy) return false;
+    stick = true;
+    post({ command: "send", text: value, attachments: attachments.map((item) => ({ name: item.name, data: item.data, sketch: item.sketch })) });
+    attachments = [];
+    renderAttachments();
+    return true;
+  }
+
+  function renderAttachments() {
+    const box = $("attachments");
+    box.innerHTML = "";
+    attachments.forEach((item, index) => {
+      const chip = el("div", "attachment");
+      if (item.thumb) {
+        const picture = el("img");
+        picture.src = item.thumb;
+        chip.appendChild(picture);
+      }
+      chip.appendChild(el("span", "name", item.name));
+      const remove = button("", "plain", () => { attachments.splice(index, 1); renderAttachments(); });
+      remove.appendChild(icon("x"));
+      chip.appendChild(remove);
+      box.appendChild(chip);
+    });
+  }
+
+  function readAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function loadPicture(source) {
+    return new Promise((resolve, reject) => {
+      const picture = new Image();
+      picture.onload = () => resolve(picture);
+      picture.onerror = reject;
+      picture.src = source;
+    });
+  }
+
+  async function shrink(dataUrl) {
+    const picture = await loadPicture(dataUrl);
+    const longest = Math.max(picture.naturalWidth, picture.naturalHeight);
+    if (longest <= MAX_IMAGE_SIDE && dataUrl.length < 1500000) return dataUrl;
+    const scale = Math.min(1, MAX_IMAGE_SIDE / longest);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(picture.naturalWidth * scale);
+    canvas.height = Math.round(picture.naturalHeight * scale);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.86);
+  }
+
+  async function addFiles(files) {
+    for (const file of files) {
+      if (file.size > MAX_FILE_BYTES) continue;
+      try {
+        const raw = await readAsDataUrl(file);
+        const isPicture = file.type.startsWith("image/") && file.type !== "image/svg+xml";
+        if (isPicture) {
+          const data = await shrink(raw);
+          const stem = file.name.replace(/\.[^.]+$/, "") || "picture";
+          attachments.push({ name: data.startsWith("data:image/jpeg") ? stem + ".jpg" : file.name || "picture.png", data, thumb: data });
+        } else {
+          attachments.push({ name: file.name || "file", data: raw });
+        }
+      } catch (error) {
+        continue;
+      }
+    }
+    renderAttachments();
+  }
+
+  function closeSheet() {
+    sheet = "";
+    $("sheet").classList.add("hidden");
+  }
+
+  function openSheet(name, title) {
+    sheet = name;
+    $("sheet-title").textContent = title;
+    $("sheet-body").innerHTML = "";
+    $("sheet-bottom").innerHTML = "";
+    $("sheet-bottom").classList.add("hidden");
+    $("sheet").classList.remove("hidden");
+    return $("sheet-body");
+  }
+
+  function relativeDay(seconds) {
+    const days = Math.floor((Date.now() / 1000 - seconds) / 86400);
+    if (days <= 0) return "Today";
+    if (days === 1) return "Yesterday";
+    if (days < 30) return days + " days ago";
+    return new Date(seconds * 1000).toLocaleDateString();
+  }
+
+  function openDesigns() {
+    const body = openSheet("designs", "Your designs");
+    const fresh = button("", "item", () => { post({ command: "new" }); closeSheet(); });
+    fresh.appendChild(icon("plus"));
+    const words = el("span", "text");
+    words.appendChild(el("b", "", "New design"));
+    fresh.appendChild(words);
+    fresh.disabled = state.busy;
+    body.appendChild(fresh);
+    state.designs.forEach((design) => {
+      const row = el("div", "item" + (design.current ? " current" : ""));
+      const text = el("span", "text");
+      text.appendChild(el("b", "", design.title));
+      text.appendChild(el("small", "", relativeDay(design.time)));
+      row.appendChild(text);
+      if (design.current) row.appendChild(el("span", "tag", "Open"));
+      const remove = button("", "plain", (event) => {
+        event.stopPropagation();
+        if (remove.dataset.sure) post({ command: "delete_design", id: design.id });
+        else { remove.dataset.sure = "1"; remove.textContent = "Delete?"; remove.classList.add("danger"); }
+      });
+      remove.title = "Delete this design";
+      remove.appendChild(icon("trash"));
+      remove.disabled = state.busy;
+      row.appendChild(remove);
+      row.addEventListener("click", () => { if (!state.busy && !design.current) { post({ command: "open_design", id: design.id }); closeSheet(); } });
+      body.appendChild(row);
+    });
+    if (state.busy) body.appendChild(el("p", "muted", "Wait for the current step to finish before switching designs."));
+  }
+
+  function openObjects() {
+    const body = openSheet("objects", "Change an object on the plate");
+    body.appendChild(el("p", "muted", "Reading the plate…"));
+    post({ command: "objects" });
+  }
+
+  function showObjects(message) {
+    if (sheet !== "objects") return;
+    const body = $("sheet-body");
+    body.innerHTML = "";
+    if (!message.supported) {
+      body.appendChild(el("p", "muted", "This OrcaSlicer build cannot hand plate objects to the panel."));
+      return;
+    }
+    if (!message.objects.length) {
+      body.appendChild(el("div", "blank", "The plate is empty. Load a model into OrcaSlicer first, then come back."));
+      return;
+    }
+    body.appendChild(el("p", "muted", "Pick the object to change. It stays in place, and each change replaces it on the plate."));
+    message.objects.slice().sort((a, b) => Number(b.selected) - Number(a.selected)).forEach((object) => {
+      const row = button("", "item" + (object.selected ? " current" : ""), () => { post({ command: "adopt", id: object.id }); closeSheet(); setTab("chat"); });
+      row.appendChild(icon("cube"));
+      const text = el("span", "text");
+      text.appendChild(el("b", "", object.name));
+      text.appendChild(el("small", "", object.size + (object.copies > 1 ? " · " + object.copies + " copies" : "")));
+      row.appendChild(text);
+      if (object.selected) row.appendChild(el("span", "tag", "Selected"));
+      if (object.mine) row.appendChild(el("span", "tag", "This design"));
+      row.disabled = state.busy || object.mine;
+      body.appendChild(row);
+    });
+  }
+
+  function field(label, control, hint) {
+    const wrap = el("label", "field");
+    wrap.appendChild(el("span", "", label));
+    wrap.appendChild(control);
+    if (hint) wrap.appendChild(el("small", "", hint));
+    return wrap;
+  }
+
+  function openSettings() {
+    const body = openSheet("settings", "Settings");
+    const values = Object.assign({}, state.settings);
+    const provider = el("select");
+    [{ id: "auto", label: "Automatic (first one installed)", found: true }].concat(state.providers).forEach((entry) => {
+      const option = el("option", "", entry.label + (entry.found ? "" : " — not installed"));
+      option.value = entry.id;
+      provider.appendChild(option);
+    });
+    provider.value = values.provider || "auto";
+    const active = state.providers.find((entry) => entry.id === state.provider);
+    body.appendChild(field("AI assistant", provider, active ? "Using " + active.label + " now. Each one uses its own sign-in on this computer." : ""));
+    const model = el("input");
+    model.type = "text";
+    model.placeholder = "Leave empty for the assistant's default";
+    const modelKey = () => (provider.value === "auto" ? state.provider : provider.value) + "_model";
+    model.value = values[modelKey()] || "";
+    provider.addEventListener("change", () => { model.value = values[modelKey()] || ""; });
+    model.addEventListener("input", () => { values[modelKey()] = model.value.trim(); });
+    body.appendChild(field("Model", model, "Only if you want a specific model."));
+    const effort = el("select");
+    [["", "Default"], ["low", "Quick"], ["medium", "Balanced"], ["high", "Careful"], ["xhigh", "Very careful"], ["max", "Maximum"]].forEach((pair) => {
+      const option = el("option", "", pair[1]);
+      option.value = pair[0];
+      effort.appendChild(option);
+    });
+    effort.value = values.claude_effort || "";
+    body.appendChild(field("How hard it thinks", effort, "More careful is slower but handles tricky parts better."));
+    const clearance = el("input");
+    clearance.type = "number";
+    clearance.min = 0;
+    clearance.max = 1;
+    clearance.step = 0.05;
+    clearance.value = values.fit_clearance || 0;
+    body.appendChild(field("Gap between parts that fit together (mm)", clearance, "0 lets the assistant choose (0.2 to 0.4 mm). If parts come out too tight on your printer, raise it; too loose, lower it. It is remembered for every design."));
+    const instructions = el("textarea");
+    instructions.value = values.instructions || "";
+    instructions.placeholder = "For example: I always print in PETG. Round every outside corner.";
+    body.appendChild(field("Always tell the assistant", instructions));
+    const bottom = $("sheet-bottom");
+    bottom.classList.remove("hidden");
+    bottom.appendChild(button("Cancel", "ghost", closeSheet));
+    bottom.appendChild(button("Save", "", () => {
+      values.provider = provider.value;
+      values.claude_effort = effort.value;
+      values.fit_clearance = Number(clearance.value) || 0;
+      values.instructions = instructions.value;
+      post({ command: "settings", values });
+      closeSheet();
+    }));
+  }
+
+  function openSketch() {
+    const body = openSheet("sketch", "Draw what you mean");
+    body.appendChild(el("p", "muted", state.preview ? "Draw on the picture to show where the change goes, then attach it." : "Draw a rough shape. It does not need to be neat."));
+    const wrap = el("div", "");
+    wrap.id = "sketch-wrap";
+    const canvas = el("canvas");
+    canvas.id = "sketch";
+    canvas.width = 900;
+    canvas.height = 675;
+    wrap.appendChild(canvas);
+    body.appendChild(wrap);
+    const context = canvas.getContext("2d");
+    sketchKey = state.preview ? imageKey() : "";
+    const background = () => (sketchKey && images.get(sketchKey)) || "";
+    if (sketchKey && !images.has(sketchKey) && !waiting.has(sketchKey)) {
+      waiting.add(sketchKey);
+      post({ command: "image", revision: state.preview.revision, view });
+    }
+    const paintBackground = async () => {
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      if (!background()) return;
+      try {
+        const picture = await loadPicture(background());
+        context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+      } catch (error) {
+        return;
+      }
+    };
+    paintBackground();
+    let drawing = false;
+    let drew = false;
+    repaintSketch = () => { if (!drew) paintBackground(); };
+    const point = (event) => {
+      const box = canvas.getBoundingClientRect();
+      return [(event.clientX - box.left) * canvas.width / box.width, (event.clientY - box.top) * canvas.height / box.height];
+    };
+    canvas.addEventListener("pointerdown", (event) => {
+      drawing = true;
+      drew = true;
+      canvas.setPointerCapture(event.pointerId);
+      context.strokeStyle = "#e53935";
+      context.lineWidth = 7;
+      context.lineCap = "round";
+      context.lineJoin = "round";
+      context.beginPath();
+      const [x, y] = point(event);
+      context.moveTo(x, y);
+      context.lineTo(x + 0.1, y + 0.1);
+      context.stroke();
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!drawing) return;
+      const [x, y] = point(event);
+      context.lineTo(x, y);
+      context.stroke();
+    });
+    const finish = () => { drawing = false; };
+    canvas.addEventListener("pointerup", finish);
+    canvas.addEventListener("pointercancel", finish);
+    const bottom = $("sheet-bottom");
+    bottom.classList.remove("hidden");
+    bottom.appendChild(button("Clear", "ghost", () => { drew = false; paintBackground(); }));
+    bottom.appendChild(button("Cancel", "ghost", closeSheet));
+    bottom.appendChild(button("Attach drawing", "", () => {
+      if (drew) {
+        const data = canvas.toDataURL("image/jpeg", 0.88);
+        attachments.push({ name: background() ? "marked-picture.jpg" : "drawing.jpg", data, thumb: data, sketch: Boolean(background()) });
+        renderAttachments();
+      }
+      closeSheet();
+      promptBox.focus();
+    }));
+  }
+
+  function autoGrow() {
+    promptBox.style.height = "auto";
+    promptBox.style.height = Math.min(120, promptBox.scrollHeight) + "px";
+  }
+
+  orca.onMessage((message) => {
+    if (!message) return;
+    if (message.type === "state") {
+      const switched = message.design.id !== state.design.id;
+      Object.assign(state, message);
+      if (switched) { view = "3d"; stick = true; }
+      renderAll(switched);
+    } else if (message.type === "message") {
+      state.messages.push(message.message);
+      renderLog(false);
+    } else if (message.type === "busy") {
+      state.busy = message.busy;
+      state.status = message.status;
+      state.started = message.started;
+      renderWorking();
+    } else if (message.type === "image") {
+      waiting.delete(message.key);
+      images.set(message.key, message.data);
+      if (message.key === imageKey()) renderStage();
+      if (sheet === "sketch" && repaintSketch && message.key === sketchKey) repaintSketch();
+    } else if (message.type === "templates") {
+      templates = message.templates || [];
+      renderLog(!state.messages.length);
+    } else if (message.type === "objects") {
+      showObjects(message);
+    }
+  });
+
+  $("send").addEventListener("click", () => {
+    if (send(promptBox.value)) { promptBox.value = ""; autoGrow(); }
+  });
+  promptBox.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      $("send").click();
+    }
+  });
+  promptBox.addEventListener("input", autoGrow);
+  promptBox.addEventListener("paste", (event) => {
+    const files = Array.from(event.clipboardData ? event.clipboardData.files : []);
+    if (files.length) { event.preventDefault(); addFiles(files); }
+  });
+  $("stop").addEventListener("click", () => post({ command: "stop" }));
+  $("attach").addEventListener("click", () => $("file").click());
+  $("file").addEventListener("change", (event) => { addFiles(Array.from(event.target.files || [])); event.target.value = ""; });
+  $("draw").addEventListener("click", openSketch);
+  $("undo").addEventListener("click", () => post({ command: "undo" }));
+  $("redo").addEventListener("click", () => post({ command: "redo" }));
+  $("design-button").addEventListener("click", openDesigns);
+  $("sheet-close").addEventListener("click", closeSheet);
+  $("jump").addEventListener("click", () => { stick = true; log.scrollTop = log.scrollHeight; $("jump").classList.add("hidden"); });
+  log.addEventListener("scroll", () => {
+    stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    if (stick) $("jump").classList.add("hidden");
+  });
+  document.querySelectorAll("#tabs button").forEach((node) => node.addEventListener("click", () => setTab(node.dataset.tab)));
+  document.querySelectorAll("#views button").forEach((node) => node.addEventListener("click", () => { view = node.dataset.view; renderStage(); }));
+  $("stage-fold").addEventListener("click", () => { folded = !folded; renderStage(); });
+  $("stage-image").addEventListener("click", () => {
+    const data = images.get(imageKey());
+    if (!data) return;
+    $("lightbox").querySelector("img").src = data;
+    $("lightbox").classList.remove("hidden");
+  });
+  $("lightbox").addEventListener("click", () => $("lightbox").classList.add("hidden"));
+  $("menu-button").addEventListener("click", (event) => {
+    event.stopPropagation();
+    const menu = $("menu");
+    menu.querySelector('[data-action="objects"]').disabled = !state.host.edit || state.busy;
+    menu.querySelector('[data-action="check_print"]').disabled = !state.host.slice || state.busy || !state.preview;
+    menu.querySelector('[data-action="new"]').disabled = state.busy;
+    menu.querySelector('[data-action="export"]').disabled = state.busy || !state.preview;
+    menu.classList.toggle("hidden");
+  });
+  document.addEventListener("click", () => $("menu").classList.add("hidden"));
+  document.querySelectorAll("#menu button").forEach((node) => node.addEventListener("click", () => {
+    const action = node.dataset.action;
+    if (action === "objects") openObjects();
+    else if (action === "settings") openSettings();
+    else if (action === "check_print") { setTab("check"); post({ command: "check_print" }); }
+    else post({ command: action });
+  }));
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!$("lightbox").classList.contains("hidden")) $("lightbox").classList.add("hidden");
+    else if (sheet) closeSheet();
+    else $("menu").classList.add("hidden");
+  });
+
+  let dragDepth = 0;
+  const hasFiles = (event) => event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files");
+  window.addEventListener("dragenter", (event) => { if (hasFiles(event)) { dragDepth++; document.body.classList.add("dragging"); } });
+  window.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove("dragging"); });
+  window.addEventListener("dragover", (event) => { if (hasFiles(event)) event.preventDefault(); });
+  window.addEventListener("drop", (event) => {
+    dragDepth = 0;
+    document.body.classList.remove("dragging");
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    setTab("chat");
+    addFiles(Array.from(event.dataTransfer.files));
+  });
+
+  renderAll(true);
+  post({ command: "ready", theme: document.documentElement.getAttribute("data-orca-theme") === "light" ? "light" : "dark" });
+})();
+</script>
