@@ -788,15 +788,15 @@ export function App() {
           <section className="left-pane">
             {simple ? (
               <>
-                <div className="pane-title">Project</div>
-                <div className="tab-body scroll">
-                  {projectPanel}
+                <div className="tab-body scroll simple-pane">
                   {hasParameters && (
                     <>
                       <div className="pane-title">Sizes</div>
                       <ParamsPanel code={code} onChange={setCode} />
                     </>
                   )}
+                  <div className="pane-title">Project</div>
+                  {projectPanel}
                 </div>
               </>
             ) : (

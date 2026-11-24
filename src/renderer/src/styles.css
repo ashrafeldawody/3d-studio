@@ -2239,3 +2239,113 @@ button.big {
   gap: 6px;
   margin-top: 8px;
 }
+
+.simple-pane .pane-title {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  margin: 0 -12px;
+  background: var(--panel);
+}
+
+.simple-pane .pane-title:not(:first-child) {
+  margin-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a424c transparent;
+}
+
+button,
+select,
+input,
+textarea {
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 1px;
+}
+
+.params-panel {
+  gap: 0;
+}
+
+.params-panel .hint {
+  margin-bottom: 4px;
+}
+
+.param-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'name value'
+    'slider slider';
+  row-gap: 2px;
+  column-gap: 8px;
+  padding: 7px 0 9px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.param-row:last-child {
+  border-bottom: 0;
+}
+
+.param-row > span:first-child {
+  grid-area: name;
+}
+
+.param-row .param-value {
+  grid-area: value;
+}
+
+.param-row input[type='range'] {
+  grid-area: slider;
+  height: 16px;
+  margin: 0;
+}
+
+.param-row > input:not([type='range']):not([type='checkbox']) {
+  grid-area: slider;
+  width: 100%;
+}
+
+.param-row.checkbox {
+  align-items: center;
+  gap: 8px;
+}
+
+.param-number {
+  width: 72px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.welcome-row {
+  gap: 8px;
+}
+
+.welcome-row .attach-button {
+  margin-right: auto;
+}
+
+.dialog .row > .field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.dialog .row > .field input,
+.dialog .row > .field select {
+  width: 100%;
+  min-width: 0;
+}
+
+
+.tab-body.scroll.simple-pane {
+  padding-top: 0;
+}
