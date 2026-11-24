@@ -1,5 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import type { MeshStats } from '@shared/types'
+import type { PaintedTriangle } from '@shared/paint'
 
 export type Vec3 = [number, number, number]
 export type Triangle = [Vec3, Vec3, Vec3]
@@ -8,6 +9,7 @@ export interface NamedMesh {
   name: string
   triangles: Triangle[]
   color?: string
+  paint?: PaintedTriangle[]
 }
 
 export function readStl(data: Uint8Array): Triangle[] {
@@ -119,6 +121,94 @@ export function analyseMesh(triangles: Triangle[]): MeshStats {
 
 const round3 = (value: number): number => Math.round(value * 1000) / 1000
 
+export interface ColoredTriangles {
+  color: string
+  triangles: Triangle[]
+}
+
+export interface MeshPiece {
+  name: string
+  parts: ColoredTriangles[]
+}
+
+function makeUnionFind(size: number): { find: (index: number) => number; join: (a: number, b: number) => void } {
+  const parent = Array.from({ length: size }, (_, index) => index)
+  const find = (index: number): number => {
+    let current = index
+    while (parent[current] !== current) {
+      parent[current] = parent[parent[current]]
+      current = parent[current]
+    }
+    return current
+  }
+  return { find, join: (a, b) => (parent[find(a)] = find(b)) }
+}
+
+function groupBy<T>(items: T[], find: (index: number) => number): T[][] {
+  const groups = new Map<number, T[]>()
+  items.forEach((item, index) => {
+    const root = find(index)
+    const group = groups.get(root)
+    if (group) group.push(item)
+    else groups.set(root, [item])
+  })
+  return [...groups.values()]
+}
+
+export function splitShells(triangles: Triangle[]): Triangle[][] {
+  const { find, join } = makeUnionFind(triangles.length)
+  const firstOwner = new Map<string, number>()
+  triangles.forEach((triangle, index) => {
+    for (const point of triangle) {
+      const key = pointKey(point)
+      const owner = firstOwner.get(key)
+      if (owner === undefined) firstOwner.set(key, index)
+      else join(index, owner)
+    }
+  })
+  return groupBy(triangles, find)
+}
+
+interface Box {
+  min: Vec3
+  max: Vec3
+}
+
+function boundsOf(triangles: Triangle[]): Box {
+  const min: Vec3 = [Infinity, Infinity, Infinity]
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity]
+  for (const triangle of triangles) {
+    for (const point of triangle) {
+      for (let axis = 0; axis < 3; axis++) {
+        min[axis] = Math.min(min[axis], point[axis])
+        max[axis] = Math.max(max[axis], point[axis])
+      }
+    }
+  }
+  return { min, max }
+}
+
+const PIECE_TOUCH_GAP = 0.05
+
+const boxesTouch = (a: Box, b: Box): boolean =>
+  [0, 1, 2].every((axis) => a.min[axis] <= b.max[axis] + PIECE_TOUCH_GAP && b.min[axis] <= a.max[axis] + PIECE_TOUCH_GAP)
+
+export function splitIntoPieces(parts: ColoredTriangles[], name: string): MeshPiece[] {
+  const shells = parts.flatMap((part) => splitShells(part.triangles).map((triangles) => ({ color: part.color, triangles, box: boundsOf(triangles) })))
+  const { find, join } = makeUnionFind(shells.length)
+  for (let a = 0; a < shells.length; a++) {
+    for (let b = a + 1; b < shells.length; b++) if (boxesTouch(shells[a].box, shells[b].box)) join(a, b)
+  }
+  const pieces = groupBy(shells, find).map((group) => ({
+    parts: parts
+      .map((part) => ({ color: part.color, triangles: group.filter((shell) => shell.color === part.color).flatMap((shell) => shell.triangles) }))
+      .filter((part) => part.triangles.length),
+    box: boundsOf(group.flatMap((shell) => shell.triangles))
+  }))
+  pieces.sort((a, b) => a.box.min[1] - b.box.min[1] || a.box.min[0] - b.box.min[0])
+  return pieces.map((piece, index) => ({ name: pieces.length > 1 ? `${name} ${index + 1}` : name, parts: piece.parts }))
+}
+
 type Matrix = number[]
 
 const IDENTITY: Matrix = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]
@@ -152,7 +242,7 @@ function apply(matrix: Matrix, [x, y, z]: Vec3): Vec3 {
 interface ModelObject {
   name: string
   color?: string
-  mesh?: { vertices: Vec3[]; triangles: [number, number, number][] }
+  mesh?: { vertices: Vec3[]; triangles: [number, number, number][]; paint: number[] }
   components: { path: string; id: string; transform: Matrix }[]
 }
 
@@ -199,14 +289,17 @@ function parseModelFile(xml: string, path: string, objects: Map<string, ModelObj
         vertices.push([Number(a.x), Number(a.y), Number(a.z)])
       }
       const triangles: [number, number, number][] = []
+      const paint: number[] = []
       const triangleColors = new Set<string | undefined>()
       for (const triangle of meshMatch[0].matchAll(/<triangle\b([^>]*)\/?>/g)) {
         const a = attributes(triangle[1])
         triangles.push([Number(a.v1), Number(a.v2), Number(a.v3)])
+        const painted = a.paint_color ?? a['slic3rpe:mmu_segmentation']
+        paint.push(painted ? decodePaintState(painted) : 0)
         if (!object.color && (a.pid || a.p1)) triangleColors.add(colorOf(a.pid ?? attrs.pid, a.p1))
       }
       if (triangleColors.size === 1) object.color = [...triangleColors][0]
-      object.mesh = { vertices, triangles }
+      object.mesh = { vertices, triangles, paint }
     }
     for (const component of body.matchAll(/<component\b([^>]*)\/?>/g)) {
       const a = attributes(component[1])
@@ -231,9 +324,44 @@ const normalisePath = (path: string): string => path.replace(/^\//, '')
 
 type ColorBuckets = Map<string, Triangle[]>
 
+export function decodePaintState(code: string): number {
+  let position = code.length - 1
+  const nextNibble = (): number => (position >= 0 ? parseInt(code[position--], 16) || 0 : 0)
+  const weights = new Map<number, number>()
+  const visit = (weight: number, depth: number): void => {
+    const nibble = nextNibble()
+    const splitSides = nibble & 0b11
+    if (splitSides === 0 || depth > 24) {
+      const state = nibble >> 2 === 3 ? nextNibble() + 3 : nibble >> 2
+      weights.set(state, (weights.get(state) ?? 0) + weight)
+      return
+    }
+    const children = splitSides + 1
+    for (let child = 0; child < children; child++) visit(weight / children, depth + 1)
+  }
+  visit(1, 0)
+  let best = 0
+  let bestWeight = -1
+  weights.forEach((weight, state) => {
+    if (weight > bestWeight) {
+      best = state
+      bestWeight = weight
+    }
+  })
+  return best
+}
+
+export function encodePaintState(state: number): string {
+  if (state <= 0) return ''
+  if (state < 3) return (state << 2).toString(16).toUpperCase()
+  return `${Math.min(state - 3, 15).toString(16).toUpperCase()}C`
+}
+
+type PaintBucket = { points: Triangle; state: number }[]
+
 function addTriangles(buckets: ColorBuckets, color: string, triangles: Triangle[]): void {
   const bucket = buckets.get(color)
-  if (bucket) bucket.push(...triangles)
+  if (bucket) for (const triangle of triangles) bucket.push(triangle)
   else buckets.set(color, triangles)
 }
 
@@ -244,6 +372,7 @@ function collectTriangles(
   transform: Matrix,
   inheritedColor: string,
   output: ColorBuckets,
+  painted: PaintBucket,
   depth = 0
 ): void {
   const object = objects.get(`${path}#${id}`)
@@ -252,13 +381,16 @@ function collectTriangles(
   if (object.mesh) {
     const points = object.mesh.vertices.map((vertex) => apply(transform, vertex))
     const triangles: Triangle[] = []
-    for (const [a, b, c] of object.mesh.triangles) {
-      if (points[a] && points[b] && points[c]) triangles.push([points[a], points[b], points[c]])
-    }
+    const states = object.mesh.paint
+    object.mesh.triangles.forEach(([a, b, c], index) => {
+      if (!points[a] || !points[b] || !points[c]) return
+      triangles.push([points[a], points[b], points[c]])
+      if (states[index] > 0) painted.push({ points: [points[a], points[b], points[c]], state: states[index] })
+    })
     addTriangles(output, color, triangles)
   }
   for (const component of object.components) {
-    collectTriangles(objects, component.path, component.id, multiply(transform, component.transform), color, output, depth + 1)
+    collectTriangles(objects, component.path, component.id, multiply(transform, component.transform), color, output, painted, depth + 1)
   }
 }
 
@@ -348,20 +480,30 @@ export function read3mf(data: Uint8Array): NamedMesh[] {
     const configured = slicer.names.has(item.id)
     const rootColor = filamentColor(slicer.objectExtruders.get(item.id) ?? (configured ? 1 : undefined)) ?? root.color ?? ''
     const buckets: ColorBuckets = new Map()
-    if (root.mesh) collectTriangles(objects, rootPath!, item.id, item.transform, rootColor, buckets)
+    const painted: PaintBucket = []
+    if (root.mesh) collectTriangles(objects, rootPath!, item.id, item.transform, rootColor, buckets, painted)
     for (const component of root.mesh ? [] : root.components) {
       const partKey = `${item.id}:${component.id}`
       if (slicer.hiddenParts.has(partKey)) continue
       const partColor = filamentColor(slicer.partExtruders.get(partKey)) ?? rootColor
-      collectTriangles(objects, component.path, component.id, multiply(item.transform, component.transform), partColor, buckets, 1)
+      collectTriangles(objects, component.path, component.id, multiply(item.transform, component.transform), partColor, buckets, painted, 1)
     }
     const baseName = root.name ?? `part ${index + 1}`
+    const paint = painted.map(({ points, state }) => ({
+      points,
+      color: filamentColor(state) ?? PAINT_FALLBACK_COLORS[(state - 1) % PAINT_FALLBACK_COLORS.length]
+    }))
+    let paintGiven = false
     for (const [color, triangles] of buckets) {
-      if (triangles.length) meshes.push({ name: uniqueName(baseName), triangles, color: color || undefined })
+      if (!triangles.length) continue
+      meshes.push({ name: uniqueName(baseName), triangles, color: color || undefined, paint: paintGiven || !paint.length ? undefined : paint })
+      paintGiven = true
     }
   })
   return meshes
 }
+
+const PAINT_FALLBACK_COLORS = ['#f5f5f5', '#1a1a1a', '#d32f2f', '#1565c0', '#2e7d32', '#fbc02d', '#6a1b9a', '#f57c00']
 
 export function safeName(name: string): string {
   const cleaned = name
@@ -373,11 +515,11 @@ export function safeName(name: string): string {
   return cleaned || 'part'
 }
 
-export function meshXml(triangles: Triangle[], offset: Vec3 = [0, 0, 0]): string {
+export function meshXml(triangles: Triangle[], offset: Vec3 = [0, 0, 0], paintStates?: number[]): string {
   const index = new Map<string, number>()
   const vertices: string[] = []
   const faces: string[] = []
-  for (const triangle of triangles) {
+  triangles.forEach((triangle, triangleIndex) => {
     const face: number[] = []
     for (const point of triangle) {
       const shifted = [point[0] - offset[0], point[1] - offset[1], point[2] - offset[2]]
@@ -390,8 +532,10 @@ export function meshXml(triangles: Triangle[], offset: Vec3 = [0, 0, 0]): string
       }
       face.push(vertexIndex)
     }
-    if (new Set(face).size === 3) faces.push(`<triangle v1="${face[0]}" v2="${face[1]}" v3="${face[2]}"/>`)
-  }
+    if (new Set(face).size !== 3) return
+    const paint = encodePaintState(paintStates?.[triangleIndex] ?? 0)
+    faces.push(`<triangle v1="${face[0]}" v2="${face[1]}" v3="${face[2]}"${paint ? ` paint_color="${paint}"` : ''}/>`)
+  })
   return `<mesh><vertices>${vertices.join('')}</vertices><triangles>${faces.join('')}</triangles></mesh>`
 }
 
@@ -455,28 +599,66 @@ export function colorToHex(color: string | undefined): string | null {
   return NAMED_COLORS[value] ?? null
 }
 
-export function write3mf(meshes: NamedMesh[], title: string): Uint8Array {
-  if (meshes.length === 1) return writeSimple3mf(meshes[0], title)
-  const colors = meshes.map((mesh) => colorToHex(mesh.color) ?? '#909090')
-  const materials = `<basematerials id="1">${meshes.map((mesh, index) => `<base name="${escapeXml(mesh.name)}" displaycolor="${colors[index].toUpperCase()}FF"/>`).join('')}</basematerials>`
+export type Painter = (triangles: Triangle[]) => (string | null)[]
+
+export function paintStatesFor(triangles: Triangle[], partColor: string, painter: Painter | null, extruderOf: (color: string) => number): number[] | undefined {
+  if (!painter) return undefined
+  const colors = painter(triangles)
+  let any = false
+  const states = colors.map((color) => {
+    if (color === null || color === partColor) return 0
+    any = true
+    return extruderOf(color)
+  })
+  return any ? states : undefined
+}
+
+export function write3mf(pieces: MeshPiece[], title: string, painter: Painter | null = null): Uint8Array {
+  if (!painter && pieces.length === 1 && pieces[0].parts.length === 1) return writeSimple3mf(pieces[0].name, pieces[0].parts[0].triangles, title)
+  const colors = [...new Set(pieces.flatMap((piece) => piece.parts.map((part) => part.color)))]
+  const extruderOf = (color: string): number => {
+    if (!colors.includes(color)) colors.push(color)
+    return colors.indexOf(color) + 1
+  }
+  const paintStates = pieces.map((piece) => piece.parts.map((part) => paintStatesFor(part.triangles, part.color, painter, extruderOf)))
+  const materials = `<basematerials id="1">${colors.map((color) => `<base name="${escapeXml(color || 'default')}" displaycolor="${(colorToHex(color) ?? '#909090').toUpperCase()}FF"/>`).join('')}</basematerials>`
   const resources: string[] = [materials]
-  const components: string[] = []
-  const parts: string[] = []
-  meshes.forEach((mesh, index) => {
-    const id = index + 2
-    resources.push(`<object id="${id}" name="${escapeXml(mesh.name)}" type="model" pid="1" pindex="${index}">${meshXml(mesh.triangles)}</object>`)
-    components.push(`<component objectid="${id}"/>`)
-    parts.push(
+  const buildItems: string[] = []
+  const objectSettings: string[] = []
+  const plateInstances: string[] = []
+  let nextId = 2
+  pieces.forEach((piece, pieceIndex) => {
+    const components: string[] = []
+    const partSettings: string[] = []
+    piece.parts.forEach((part, partIndex) => {
+      const id = nextId++
+      const colorIndex = colors.indexOf(part.color)
+      const partName = piece.parts.length > 1 && part.color ? `${piece.name} (${part.color})` : piece.name
+      resources.push(`<object id="${id}" name="${escapeXml(partName)}" type="model" pid="1" pindex="${colorIndex}">${meshXml(part.triangles, undefined, paintStates[pieceIndex][partIndex])}</object>`)
+      components.push(`<component objectid="${id}"/>`)
+      partSettings.push(
+        [
+          `    <part id="${id}" subtype="normal_part">`,
+          `      <metadata key="name" value="${escapeXml(partName)}"/>`,
+          `      <metadata key="extruder" value="${colorIndex + 1}"/>`,
+          '    </part>'
+        ].join('\n')
+      )
+    })
+    const objectId = nextId++
+    resources.push(`<object id="${objectId}" name="${escapeXml(piece.name)}" type="model"><components>${components.join('')}</components></object>`)
+    buildItems.push(`<item objectid="${objectId}" printable="1"/>`)
+    objectSettings.push(
       [
-        `    <part id="${id}" subtype="normal_part">`,
-        `      <metadata key="name" value="${escapeXml(mesh.name)}"/>`,
-        `      <metadata key="extruder" value="${index + 1}"/>`,
-        '    </part>'
+        `  <object id="${objectId}">`,
+        `    <metadata key="name" value="${escapeXml(piece.name)}"/>`,
+        `    <metadata key="extruder" value="${colors.indexOf(piece.parts[0]?.color ?? '') + 1}"/>`,
+        ...partSettings,
+        '  </object>'
       ].join('\n')
     )
+    plateInstances.push(`    <model_instance>\n      <metadata key="object_id" value="${objectId}"/>\n      <metadata key="instance_id" value="0"/>\n    </model_instance>`)
   })
-  const objectId = meshes.length + 2
-  resources.push(`<object id="${objectId}" name="${escapeXml(title)}" type="model"><components>${components.join('')}</components></object>`)
   const model =
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" ' +
@@ -484,14 +666,13 @@ export function write3mf(meshes: NamedMesh[], title: string): Uint8Array {
     '<metadata name="Application">BambuStudio-01.10.00.00</metadata>\n' +
     '<metadata name="BambuStudio:3mfVersion">1</metadata>\n' +
     `<metadata name="Title">${escapeXml(title)}</metadata>\n` +
-    `<resources>\n${resources.join('\n')}\n</resources>\n<build><item objectid="${objectId}" printable="1"/></build>\n</model>\n`
+    `<resources>\n${resources.join('\n')}\n</resources>\n<build>${buildItems.join('')}</build>\n</model>\n`
   const settings =
     '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' +
-    `  <object id="${objectId}">\n    <metadata key="name" value="${escapeXml(title)}"/>\n    <metadata key="extruder" value="1"/>\n` +
-    parts.join('\n') +
-    '\n  </object>\n  <plate>\n    <metadata key="plater_id" value="1"/>\n    <metadata key="locked" value="false"/>\n' +
-    `    <model_instance>\n      <metadata key="object_id" value="${objectId}"/>\n      <metadata key="instance_id" value="0"/>\n    </model_instance>\n` +
-    '  </plate>\n</config>\n'
+    objectSettings.join('\n') +
+    '\n  <plate>\n    <metadata key="plater_id" value="1"/>\n    <metadata key="locked" value="false"/>\n' +
+    plateInstances.join('\n') +
+    '\n  </plate>\n</config>\n'
   return zipSync({
     '[Content_Types].xml': strToU8(CONTENT_TYPES_XML),
     '_rels/.rels': strToU8(RELS_XML),
@@ -500,12 +681,12 @@ export function write3mf(meshes: NamedMesh[], title: string): Uint8Array {
   })
 }
 
-function writeSimple3mf(mesh: NamedMesh, title: string): Uint8Array {
+function writeSimple3mf(name: string, triangles: Triangle[], title: string): Uint8Array {
   const model =
     '<?xml version="1.0" encoding="UTF-8"?>\n' +
     '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n' +
     `<metadata name="Title">${escapeXml(title)}</metadata>\n<metadata name="Application">3D Studio</metadata>\n` +
-    `<resources><object id="1" name="${escapeXml(mesh.name)}" type="model">${meshXml(mesh.triangles)}</object></resources>\n<build><item objectid="1"/></build>\n</model>\n`
+    `<resources><object id="1" name="${escapeXml(name)}" type="model">${meshXml(triangles)}</object></resources>\n<build><item objectid="1"/></build>\n</model>\n`
   return zipSync({
     '[Content_Types].xml': strToU8(CONTENT_TYPES_XML),
     '_rels/.rels': strToU8(RELS_XML),

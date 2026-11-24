@@ -1,25 +1,39 @@
 import { BrowserWindow, app, dialog, ipcMain, shell } from 'electron'
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
-import type { ChatAttachments, CliAgent, Operation, ProjectState, RenderResult, SlicerApp, SlicerExportRequest, VectorArtwork, ViewName } from '@shared/types'
-import { analyseMesh, readStl, safeName, write3mf } from './mesh'
+import type { ChatAttachments, CliAgent, Operation, ProjectMeta, ProjectState, RenderResult, SlicerApp, SlicerExportRequest, VectorArtwork, ViewName } from '@shared/types'
+import { Painter, analyseMesh, readStl, splitIntoPieces, write3mf } from './mesh'
+import { PaintedTriangle, createPaintIndex, paintTriangleColors } from '@shared/paint'
 import { buildAppMenu } from './menu'
-import { renderModel, renderObjects } from './openscad'
+import { cancelObjectRenders, cancelRender, renderModel, renderObjects } from './openscad'
+import { traceOutline } from './outline'
 import { buildSlicerProject, listSlicerPresets } from './orca'
 import {
   appendImportedMeshes,
   codeForImportedMeshes,
+  copyProject,
+  createDraft,
   createProject,
+  discardDraft,
+  draftHasContent,
   historyCode,
   importArtwork,
   importMeshFile,
+  isDraft,
   isProject,
   listHistory,
   loadProject,
   MODEL_FILE,
+  moveProject,
+  projectName,
   readCode,
+  removeEmptyDrafts,
   saveMeta,
+  readPaint,
+  readPaintRules,
+  savePaint,
   snapshot,
+  stopWatching,
   undoTarget,
   uniqueProjectFolder,
   watchModel,
@@ -32,7 +46,52 @@ import { listAgentModels } from './ai/cliAgents'
 
 let window: BrowserWindow | null = null
 let currentDir: string | null = null
+let closeApproved = false
 const pendingCaptures = new Map<string, (dataUrl: string | null) => void>()
+
+const draftsRoot = (): string => join(app.getPath('userData'), 'drafts')
+const projectsHome = (): string => join(app.getPath('documents'), '3D Studio')
+const exportFolder = (dir: string): string => (isDraft(dir) ? app.getPath('documents') : dir)
+const sessionFile = (): string => join(app.getPath('userData'), 'session.json')
+
+function markSession(dir: string | null): void {
+  try {
+    if (dir) writeFileSync(sessionFile(), JSON.stringify({ dir }))
+    else rmSync(sessionFile(), { force: true })
+  } catch {
+    return
+  }
+}
+
+function interruptedProject(): string | null {
+  try {
+    const { dir } = JSON.parse(readFileSync(sessionFile(), 'utf8')) as { dir?: string }
+    if (!dir || !isProject(dir)) return null
+    if (isDraft(dir) && !draftHasContent(dir)) return null
+    return dir
+  } catch {
+    return null
+  }
+}
+
+async function offerRecovery(dir: string): Promise<void> {
+  if (!window) return
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question',
+    buttons: ['Recover', 'Discard'],
+    defaultId: 0,
+    cancelId: 1,
+    title: 'Recover project',
+    message: `3D Studio did not close properly. Recover "${projectName(dir)}"?`,
+    detail: isDraft(dir) ? 'This project was never saved. Discarding deletes it.' : 'It reopens where you left off.'
+  })
+  if (response === 0) {
+    send('project:replaced', openProject(dir))
+    return
+  }
+  markSession(null)
+  if (isDraft(dir)) await discardDraft(dir)
+}
 
 function createWindow(): void {
   window = new BrowserWindow({
@@ -51,6 +110,26 @@ function createWindow(): void {
     }
   })
   refreshMenu()
+  closeApproved = false
+  window.on('close', (event) => {
+    if (closeApproved || !currentDir || !isDraft(currentDir)) return
+    event.preventDefault()
+    confirmLeave(null).then((leave) => {
+      if (!leave) return
+      closeApproved = true
+      window?.close()
+    })
+  })
+  window.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason === 'clean-exit') return
+    const dir = currentDir
+    if (dir) releaseProject(dir)
+    currentDir = null
+    window?.webContents.once('did-finish-load', () => {
+      if (dir && isProject(dir)) offerRecovery(dir)
+    })
+    window?.webContents.reload()
+  })
   window.webContents.on('before-input-event', (_event, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') window?.webContents.toggleDevTools()
   })
@@ -70,13 +149,90 @@ const send = (channel: string, payload?: unknown): void => {
   window?.webContents.send(channel, payload)
 }
 
-function openProject(dir: string) {
+const watchCurrent = (dir: string): void => watchModel(dir, (code) => send('project:codeChanged', code))
+
+function projectPainter(dir: string): Painter | null {
+  const manual = createPaintIndex(readPaint(dir))
+  const rules = readPaintRules(dir)
+  if (!manual.size && !rules.length) return null
+  return (triangles) => paintTriangleColors(triangles, rules, manual)
+}
+
+function openProject(dir: string): ProjectState {
+  const state = loadProject(dir)
   currentDir = dir
-  rememberProject(dir)
-  watchModel(dir, (code) => send('project:codeChanged', code))
-  window?.setTitle(`${basename(dir)} - 3D Studio`)
+  markSession(dir)
+  if (!state.draft) rememberProject(dir)
+  watchCurrent(dir)
+  window?.setTitle(`${state.name} - 3D Studio`)
   refreshMenu()
-  return loadProject(dir)
+  return state
+}
+
+function releaseProject(dir: string): void {
+  stopWatching()
+  cancelRender(dir)
+  cancelObjectRenders(dir)
+}
+
+async function closeDraft(dir: string): Promise<void> {
+  releaseProject(dir)
+  currentDir = null
+  markSession(null)
+  window?.setTitle('3D Studio')
+  refreshMenu()
+  send('project:replaced', null)
+  await discardDraft(dir)
+}
+
+async function saveProjectAs(): Promise<ProjectState | null> {
+  const dir = requireProject()
+  mkdirSync(projectsHome(), { recursive: true })
+  const choice = await dialog.showSaveDialog(window!, {
+    title: 'Save project',
+    buttonLabel: 'Save',
+    defaultPath: uniqueProjectFolder(projectsHome(), projectName(dir)),
+    properties: ['createDirectory']
+  })
+  if (choice.canceled || !choice.filePath) return null
+  const target = choice.filePath
+  if (target === dir) return loadProject(dir)
+  if (existsSync(target)) throw new Error(`"${basename(target)}" already exists. Choose a different name.`)
+  releaseProject(dir)
+  try {
+    if (isDraft(dir)) await moveProject(dir, target)
+    else copyProject(dir, target)
+  } catch (error) {
+    watchCurrent(dir)
+    throw error
+  }
+  const state = openProject(target)
+  send('project:replaced', state)
+  return state
+}
+
+async function leaveDraft(dir: string, currentCode: string | null): Promise<boolean> {
+  const code = currentCode ?? readCode(dir)
+  if (!draftHasContent(dir, code)) {
+    await closeDraft(dir)
+    return true
+  }
+  const answer = await dialog.showMessageBox(window!, {
+    type: 'question',
+    buttons: ['Save project...', 'Discard draft', 'Cancel'],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+    message: `Save "${projectName(dir)}" before leaving?`,
+    detail: 'This draft has not been saved anywhere yet. Discarding it deletes it for good.'
+  })
+  if (answer.response === 2) return false
+  if (answer.response === 1) {
+    await closeDraft(dir)
+    return true
+  }
+  if (currentCode !== null && currentCode !== readCode(dir)) writeCode(dir, currentCode)
+  return (await saveProjectAs()) !== null
 }
 
 function requireProject(): string {
@@ -100,16 +256,10 @@ function captureView(view: ViewName, result?: RenderResult): Promise<string | nu
   })
 }
 
-function defaultImportFolder(filePath: string): string {
-  const base = join(dirname(filePath), `${basename(filePath, extname(filePath))} studio`)
-  let candidate = base
-  let suffix = 2
-  while (existsSync(candidate)) candidate = `${base} ${suffix++}`
-  return candidate
-}
 
 const MESH_EXTENSIONS = ['.stl', '.3mf']
-const OPENABLE_EXTENSIONS = [...MESH_EXTENSIONS, '.svg', '.scad']
+const PHOTO_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']
+const OPENABLE_EXTENSIONS = [...MESH_EXTENSIONS, '.svg', '.scad', ...PHOTO_EXTENSIONS]
 const extensionOf = (file: string): string => extname(file).toLowerCase()
 const isFolder = (path: string): boolean => {
   try {
@@ -126,7 +276,7 @@ async function chooseModelFiles(title: string): Promise<string[] | null> {
     title,
     properties: ['openFile', 'multiSelections'],
     filters: [
-      { name: '3D models and artwork (STL, 3MF, SVG, OpenSCAD)', extensions: ['stl', '3mf', 'svg', 'scad'] },
+      { name: '3D models, artwork and photos (STL, 3MF, SVG, OpenSCAD, PNG, JPG)', extensions: ['stl', '3mf', 'svg', 'scad', 'png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] },
       { name: 'All files', extensions: ['*'] }
     ]
   })
@@ -141,7 +291,9 @@ function launchPaths(argv: string[]): string[] {
 }
 
 async function confirmLeave(currentCode: string | null): Promise<boolean> {
-  if (!currentDir || currentCode === null || currentCode === readCode(currentDir)) return true
+  if (!currentDir) return true
+  if (isDraft(currentDir)) return leaveDraft(currentDir, currentCode)
+  if (currentCode === null || currentCode === readCode(currentDir)) return true
   const answer = await dialog.showMessageBox(window!, {
     type: 'warning',
     buttons: ['Save and continue', 'Discard changes', 'Cancel'],
@@ -157,12 +309,12 @@ async function confirmLeave(currentCode: string | null): Promise<boolean> {
   return true
 }
 
+const fileTitle = (file: string): string => basename(file, extname(file))
+
 function projectFromScad(file: string): ProjectState {
   const parent = dirname(file)
   if (basename(file).toLowerCase() === MODEL_FILE && isProject(parent)) return openProject(parent)
-  const dir = defaultImportFolder(file)
-  createProject(dir, readFileSync(file, 'utf8'))
-  return openProject(dir)
+  return openProject(createDraft(draftsRoot(), fileTitle(file), readFileSync(file, 'utf8')))
 }
 
 const importLabel = (files: string[]): string => `Imported ${files.map((file) => basename(file)).join(', ')}`
@@ -188,6 +340,10 @@ function convertSvgFile(file: string): Promise<VectorArtwork> {
 
 async function prepareFiles(files: string[], adding: boolean): Promise<(dir: string) => string> {
   const artworks = await Promise.all(files.filter((file) => extensionOf(file) === '.svg').map(convertSvgFile))
+  for (const file of files.filter((file) => PHOTO_EXTENSIONS.includes(extensionOf(file)))) {
+    const traced = await traceOutline(readFileSync(file), basename(file), (progress) => send('outline:progress', progress))
+    artworks.push(traced.artwork)
+  }
   const meshFiles = files.filter((file) => MESH_EXTENSIONS.includes(extensionOf(file)))
   return (dir) => {
     const meshes = meshFiles.flatMap((file) => importMeshFile(dir, file))
@@ -198,12 +354,11 @@ async function prepareFiles(files: string[], adding: boolean): Promise<(dir: str
 
 async function projectFromFiles(files: string[]): Promise<ProjectState> {
   const build = await prepareFiles(files, false)
-  const dir = defaultImportFolder(files[0])
-  createProject(dir, '')
+  const dir = createDraft(draftsRoot(), fileTitle(files[0]), '')
   try {
     writeCode(dir, build(dir))
   } catch (error) {
-    rmSync(dir, { recursive: true, force: true })
+    await discardDraft(dir)
     throw error
   }
   snapshot(dir, importLabel(files), 'import')
@@ -261,16 +416,11 @@ function registerIpc(): void {
     return saved
   })
 
-  ipcMain.handle('project:new', async () => {
-    const choice = await dialog.showOpenDialog(window!, {
-      title: 'Choose an empty folder for the new project',
-      properties: ['openDirectory', 'createDirectory']
-    })
-    if (choice.canceled || !choice.filePaths[0]) return null
-    const dir = choice.filePaths[0]
-    if (!isProject(dir)) createProject(dir)
-    return openProject(dir)
-  })
+  ipcMain.handle('project:new', () => openProject(createDraft(draftsRoot(), '')))
+
+  ipcMain.handle('project:canLeave', (_event, currentCode: string | null) => confirmLeave(currentCode))
+
+  ipcMain.handle('project:saveAs', () => saveProjectAs())
 
   ipcMain.handle('project:open', async () => {
     const choice = await dialog.showOpenDialog(window!, {
@@ -310,11 +460,7 @@ function registerIpc(): void {
     openPaths(payload.paths, payload.currentCode, 'ask')
   )
 
-  ipcMain.handle('project:quickCreate', (_event, name: string) => {
-    const dir = uniqueProjectFolder(join(app.getPath('documents'), '3D Studio'), name)
-    createProject(dir, '')
-    return openProject(dir)
-  })
+  ipcMain.handle('project:quickCreate', (_event, name: string) => openProject(createDraft(draftsRoot(), name, '')))
 
   ipcMain.handle('project:undo', () => {
     const dir = requireProject()
@@ -331,21 +477,25 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('project:close', () => {
+    if (currentDir) releaseProject(currentDir)
     currentDir = null
     window?.setTitle('3D Studio')
     refreshMenu()
   })
 
-  ipcMain.handle('project:save', (_event, payload: { code: string; ops: Operation[]; part: string; label?: string }) => {
+  ipcMain.handle('project:save', (_event, payload: ProjectMeta & { code: string; label?: string }) => {
     const dir = requireProject()
     writeCode(dir, payload.code)
-    saveMeta(dir, { ops: payload.ops, part: payload.part })
+    saveMeta(dir, { ops: payload.ops, part: payload.part, plate: payload.plate })
     return snapshot(dir, payload.label ?? 'Saved', payload.label?.startsWith('Baked') ? 'bake' : 'save')
   })
 
-  ipcMain.handle('project:saveMeta', (_event, payload: { ops: Operation[]; part: string }) => {
-    saveMeta(requireProject(), payload)
+  ipcMain.handle('project:saveMeta', (_event, payload: ProjectMeta) => {
+    saveMeta(requireProject(), { ops: payload.ops, part: payload.part, plate: payload.plate })
   })
+
+  ipcMain.handle('project:savePaint', (_event, paint: PaintedTriangle[]) => savePaint(requireProject(), paint))
+  ipcMain.handle('project:paintRules', () => (currentDir ? readPaintRules(currentDir) : []))
 
   ipcMain.handle('project:history', () => listHistory(requireProject()))
 
@@ -369,10 +519,10 @@ function registerIpc(): void {
 
   ipcMain.handle('export:mesh', async (_event, payload: { code: string; ops: Operation[]; part: string; format: 'stl' | '3mf' }) => {
     const dir = requireProject()
-    const name = `${basename(dir)}${payload.part ? `-${payload.part}` : ''}`
+    const name = `${projectName(dir)}${payload.part ? `-${payload.part}` : ''}`
     const choice = await dialog.showSaveDialog(window!, {
       title: `Export ${payload.format.toUpperCase()}`,
-      defaultPath: join(dir, `${name}.${payload.format}`),
+      defaultPath: join(exportFolder(dir), `${name}.${payload.format}`),
       filters: [{ name: payload.format.toUpperCase(), extensions: [payload.format] }]
     })
     if (choice.canceled || !choice.filePath) return null
@@ -381,8 +531,8 @@ function registerIpc(): void {
     if (payload.format === 'stl') writeFileSync(choice.filePath, result.stl)
     else {
       const parts = result.parts ?? [{ color: '', stl: result.stl }]
-      const meshes = parts.map((part) => ({ name: part.color ? safeName(`${name}-${part.color}`) : name, triangles: readStl(part.stl), color: part.color }))
-      writeFileSync(choice.filePath, write3mf(meshes, name))
+      const pieces = splitIntoPieces(parts.map((part) => ({ color: part.color, triangles: readStl(part.stl) })), name)
+      writeFileSync(choice.filePath, write3mf(pieces, name, projectPainter(dir)))
     }
     return choice.filePath
   })
@@ -393,7 +543,7 @@ function registerIpc(): void {
     const dir = requireProject()
     const choice = await dialog.showSaveDialog(window!, {
       title: 'Save slicer project',
-      defaultPath: join(dir, `${defaultName}.3mf`),
+      defaultPath: join(exportFolder(dir), `${defaultName}.3mf`),
       filters: [{ name: '3MF project', extensions: ['3mf'] }]
     })
     return choice.canceled ? null : choice.filePath
@@ -415,9 +565,9 @@ function registerIpc(): void {
         throw new Error(`"${object.name}" did not render: ${result.errors.map((error) => error.text).join('; ')}`)
       }
       const parts = (result.parts ?? [{ color: '', stl: result.stl }]).map((part) => ({ color: part.color, triangles: readStl(part.stl) }))
-      meshes.push({ name: object.name, filament: object.filament, copies: object.copies, parts })
+      for (const piece of splitIntoPieces(parts, object.name)) meshes.push({ name: piece.name, filament: object.filament, copies: object.copies, parts: piece.parts })
     }
-    const summary = buildSlicerProject(payload.request, meshes)
+    const summary = buildSlicerProject(payload.request, meshes, projectPainter(dir))
     return `${payload.request.outputPath}: ${summary}`
   })
 
@@ -446,6 +596,10 @@ function registerIpc(): void {
     ).catch((error) => send('ai:event', { type: 'message', message: { id: `${Date.now()}`, role: 'error', text: error.message, createdAt: Date.now() } }))
   })
 
+  ipcMain.handle('outline:trace', (_event, payload: { dataUrl: string; fileName: string }) =>
+    traceOutline(Buffer.from(payload.dataUrl.split(',')[1], 'base64'), payload.fileName, (progress) => send('outline:progress', progress))
+  )
+
   ipcMain.on('svg:converted', (_event, payload: { id: string; artwork?: VectorArtwork; error?: string }) => {
     pendingConversions.get(payload.id)?.(payload)
     pendingConversions.delete(payload.id)
@@ -470,12 +624,17 @@ app.on('second-instance', (_event, argv) => {
 })
 
 app.whenReady().then(() => {
+  const interrupted = interruptedProject()
+  removeEmptyDrafts(draftsRoot())
   registerIpc()
   createWindow()
+  if (interrupted) window?.webContents.once('did-finish-load', () => offerRecovery(interrupted))
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+
+app.on('will-quit', () => markSession(null))
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

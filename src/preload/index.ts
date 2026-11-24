@@ -26,9 +26,14 @@ const api: StudioApi = {
     onOpenRequest: (callback) => subscribe('project:openRequest', callback),
     onConvertSvg: (callback) => subscribe('svg:convert', callback),
     convertedSvg: (payload) => ipcRenderer.send('svg:converted', payload),
+    canLeave: (currentCode) => ipcRenderer.invoke('project:canLeave', currentCode),
+    saveAs: () => ipcRenderer.invoke('project:saveAs'),
+    onReplaced: (callback) => subscribe('project:replaced', callback),
     close: () => ipcRenderer.invoke('project:close'),
     save: (payload) => ipcRenderer.invoke('project:save', payload),
     saveMeta: (payload) => ipcRenderer.invoke('project:saveMeta', payload),
+    savePaint: (paint) => ipcRenderer.invoke('project:savePaint', paint),
+    paintRules: () => ipcRenderer.invoke('project:paintRules'),
     history: () => ipcRenderer.invoke('project:history'),
     restore: (id) => ipcRenderer.invoke('project:restore', id),
     reveal: () => ipcRenderer.invoke('project:reveal'),
@@ -58,6 +63,10 @@ const api: StudioApi = {
   capture: {
     onRequest: (callback) => subscribe('capture:request', callback),
     respond: (id, dataUrl) => ipcRenderer.send('capture:response', { id, dataUrl })
+  },
+  outline: {
+    trace: (payload) => ipcRenderer.invoke('outline:trace', payload),
+    onProgress: (callback) => subscribe('outline:progress', callback)
   }
 }
 

@@ -1,3 +1,5 @@
+import type { PaintedTriangle } from './paint'
+
 export type Axis = 'x' | 'y' | 'z'
 
 export type Vector3 = [number, number, number]
@@ -51,15 +53,28 @@ export interface HistoryEntry {
   source: 'save' | 'ai' | 'import' | 'restore' | 'bake'
 }
 
-export interface ProjectState {
+export interface PlateSize {
+  x: number
+  y: number
+  z: number
+  printer: string
+}
+
+export interface ProjectMeta {
+  ops: Operation[]
+  part: string
+  plate: PlateSize | null
+}
+
+export interface ProjectState extends ProjectMeta {
   dir: string
   name: string
+  draft: boolean
   code: string
-  ops: Operation[]
   parts: string[]
-  part: string
   assets: string[]
   history: HistoryEntry[]
+  paint: PaintedTriangle[]
 }
 
 export type CliAgent = 'codex' | 'grok' | 'agy'
@@ -148,6 +163,7 @@ export interface SlicerPreferences {
   colorMap: Record<string, number>
   infill: string
   brim: boolean
+  openAfterSave?: boolean
 }
 
 export interface SlicerObject {
@@ -179,6 +195,7 @@ export type MenuCommand =
   | { type: 'clearRecent' }
   | { type: 'importModels' }
   | { type: 'save' }
+  | { type: 'saveAs' }
   | { type: 'export'; format: 'stl' | '3mf' }
   | { type: 'slicer'; app: SlicerApp }
   | { type: 'closeProject' }
@@ -217,6 +234,7 @@ export interface VectorArtwork {
   width: number
   height: number
   warnings: string[]
+  traced?: boolean
 }
 
 export interface ChatImage {
@@ -224,6 +242,18 @@ export interface ChatImage {
   dataUrl: string
   thumbnail: string
   artwork?: VectorArtwork
+  outline?: string
+}
+
+export interface OutlineProgress {
+  phase: 'download' | 'trace'
+  percent: number
+}
+
+export interface OutlineResult {
+  artwork: VectorArtwork
+  preview: string
+  pieces: number
 }
 
 export interface RenderedObject {

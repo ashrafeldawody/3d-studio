@@ -3,8 +3,17 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import type { ChatPin, ColorPart, Operation, RenderedObject, Vector3, ViewName } from '@shared/types'
+import { PaintRule, PaintedTriangle, TrianglePoints, applyPaintRules, buildTriangleNeighbors, createPaintIndex, paintKey } from '@shared/paint'
 
-export type ViewerMode = 'orbit' | 'move' | 'measure' | 'pin' | 'draw'
+export type ViewerMode = 'orbit' | 'move' | 'measure' | 'pin' | 'draw' | 'paint'
+export type PaintTool = 'brush' | 'fill'
+
+export interface PaintBrush {
+  color: string | null
+  tool: PaintTool
+  radius: number
+  angle: number
+}
 export type BoxGizmoMode = 'translate' | 'scale'
 export type ObjectGizmoMode = 'translate' | 'rotate' | 'scale'
 
@@ -107,6 +116,18 @@ export class ModelViewer {
   private objectGizmoMode: ObjectGizmoMode = 'translate'
   private pivotGroup: THREE.Group | null = null
   private pendingSelection: number | null = null
+  private paintLayer = new Map<string, PaintedTriangle>()
+  private paintSource: (string | null)[] = []
+  private baseColors: Float32Array | null = null
+  private partColors: Float32Array | null = null
+  private paintRules: PaintRule[] = []
+  private neighbors: Int32Array | null = null
+  private brush: PaintBrush = { color: '#d32f2f', tool: 'brush', radius: 2, angle: 30 }
+  private painting = false
+  private strokeChanged = false
+  private paintFrame = 0
+  private emittedPaint: PaintedTriangle[] | null = null
+  private paintColorCache = new Map<string, THREE.Color>()
   onContextMenu: ((context: ViewerContext) => void) | null = null
   onObjectSelect: ((index: number | null) => void) | null = null
   onObjectMove: ((index: number, delta: Vector3) => void) | null = null
@@ -116,6 +137,7 @@ export class ModelViewer {
   onPin: ((hit: PinHit) => void) | null = null
   onPinRemove: ((id: number) => void) | null = null
   onEditCommit: ((operation: Operation) => void) | null = null
+  onPaintChange: ((paint: PaintedTriangle[]) => void) | null = null
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
@@ -156,6 +178,7 @@ export class ModelViewer {
     this.renderer.domElement.addEventListener('pointermove', this.handlePointerMove)
     this.renderer.domElement.addEventListener('pointerleave', this.hideMeasureHover)
     window.addEventListener('pointerup', this.finishObjectDrag)
+    window.addEventListener('pointerup', this.finishPaintStroke)
     this.renderer.domElement.addEventListener('contextmenu', this.preventContextMenu)
     this.resize()
     this.loop()
@@ -169,8 +192,10 @@ export class ModelViewer {
     this.renderer.domElement.removeEventListener('pointermove', this.handlePointerMove)
     this.renderer.domElement.removeEventListener('pointerleave', this.hideMeasureHover)
     window.removeEventListener('pointerup', this.finishObjectDrag)
+    window.removeEventListener('pointerup', this.finishPaintStroke)
     this.renderer.domElement.removeEventListener('contextmenu', this.preventContextMenu)
     cancelAnimationFrame(this.hoverFrame)
+    cancelAnimationFrame(this.paintFrame)
     this.clearObjects()
     this.gizmo.detach()
     this.gizmo.dispose()
@@ -262,6 +287,9 @@ export class ModelViewer {
     const edgeMaterial = new THREE.LineBasicMaterial({ color: multicolor ? 0x111111 : 0x6b3b00, transparent: multicolor, opacity: multicolor ? 0.45 : 1 })
     this.edges = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), edgeMaterial)
     this.modelRoot.add(this.mesh, this.edges)
+    this.partColors = (geometry.getAttribute('color').array as Float32Array).slice()
+    this.neighbors = null
+    this.applyRules()
     this.modelRoot.position.set(0, 0, 0)
     this.modelRoot.quaternion.identity()
     this.modelRoot.scale.set(1, 1, 1)
@@ -279,6 +307,171 @@ export class ModelViewer {
     }
     this.mesh = null
     this.edges = null
+    this.baseColors = null
+    this.partColors = null
+    this.neighbors = null
+    this.paintSource = []
+  }
+
+  setPaintRules(rules: PaintRule[]): void {
+    if (JSON.stringify(rules) === JSON.stringify(this.paintRules)) return
+    this.paintRules = rules
+    this.applyRules()
+  }
+
+  private applyRules(): void {
+    if (!this.mesh || !this.partColors) return
+    const base = this.partColors.slice()
+    if (this.paintRules.length) {
+      const count = base.length / 9
+      const triangles = Array.from({ length: count }, (_, triangle) => this.trianglePoints(triangle))
+      applyPaintRules(triangles, this.paintRules).forEach((color, triangle) => {
+        if (color === null) return
+        for (let corner = 0; corner < 3; corner++) this.paintColor(color).toArray(base, (triangle * 3 + corner) * 3)
+      })
+    }
+    this.baseColors = base
+    this.applyPaint()
+  }
+
+  setPaint(paint: PaintedTriangle[]): void {
+    if (paint === this.emittedPaint) return
+    this.paintLayer = new Map(paint.map((triangle) => [paintKey(triangle.points), triangle]))
+    this.applyPaint()
+  }
+
+  setPaintBrush(brush: PaintBrush): void {
+    this.brush = brush
+  }
+
+  private paintColor(color: string): THREE.Color {
+    let cached = this.paintColorCache.get(color)
+    if (!cached) {
+      cached = parseScadColor(color)
+      this.paintColorCache.set(color, cached)
+    }
+    return cached
+  }
+
+  private trianglePoints(triangle: number): TrianglePoints {
+    const positions = this.mesh!.geometry.getAttribute('position')
+    const point = (vertex: number): Vector3 => [positions.getX(vertex), positions.getY(vertex), positions.getZ(vertex)]
+    return [point(triangle * 3), point(triangle * 3 + 1), point(triangle * 3 + 2)]
+  }
+
+  private colorTriangle(array: Float32Array, triangle: number, color: string | null): void {
+    for (let corner = 0; corner < 3; corner++) {
+      const offset = (triangle * 3 + corner) * 3
+      if (color === null) {
+        array[offset] = this.baseColors![offset]
+        array[offset + 1] = this.baseColors![offset + 1]
+        array[offset + 2] = this.baseColors![offset + 2]
+      } else this.paintColor(color).toArray(array, offset)
+    }
+  }
+
+  private applyPaint(): void {
+    const mesh = this.mesh
+    if (!mesh || !this.baseColors) return
+    const attribute = mesh.geometry.getAttribute('color') as THREE.BufferAttribute
+    const array = attribute.array as Float32Array
+    array.set(this.baseColors)
+    const count = array.length / 9
+    this.paintSource = new Array(count).fill(null)
+    const index = createPaintIndex([...this.paintLayer.values()])
+    if (index.size) {
+      for (let triangle = 0; triangle < count; triangle++) {
+        const found = index.match(this.trianglePoints(triangle))
+        if (!found) continue
+        this.paintSource[triangle] = found.key
+        this.colorTriangle(array, triangle, found.color)
+      }
+    }
+    attribute.needsUpdate = true
+  }
+
+  private buildNeighbors(): Int32Array {
+    const count = this.mesh!.geometry.getAttribute('position').count / 3
+    return buildTriangleNeighbors(Array.from({ length: count }, (_, triangle) => this.trianglePoints(triangle)))
+  }
+
+  private faceNormal(triangle: number, target: THREE.Vector3): THREE.Vector3 {
+    const [a, b, c] = this.trianglePoints(triangle).map((point) => new THREE.Vector3(...point))
+    return target.copy(c).sub(b).cross(a.sub(b)).normalize()
+  }
+
+  private trianglesToPaint(start: number, localPoint: THREE.Vector3): number[] {
+    const neighbors = (this.neighbors ??= this.buildNeighbors())
+    const positions = this.mesh!.geometry.getAttribute('position')
+    const { tool, radius } = this.brush
+    const cosLimit = Math.cos(THREE.MathUtils.degToRad(this.brush.angle))
+    const radiusSquared = radius * radius
+    const corner = new THREE.Vector3()
+    const near = (triangle: number): boolean => {
+      for (let vertex = triangle * 3; vertex < triangle * 3 + 3; vertex++) {
+        if (corner.fromBufferAttribute(positions, vertex).distanceToSquared(localPoint) <= radiusSquared) return true
+      }
+      return false
+    }
+    const own = new THREE.Vector3()
+    const next = new THREE.Vector3()
+    const visited = new Set<number>([start])
+    const queue = [start]
+    const result: number[] = []
+    while (queue.length) {
+      const triangle = queue.pop()!
+      result.push(triangle)
+      if (tool === 'fill') this.faceNormal(triangle, own)
+      for (let slot = 0; slot < 3; slot++) {
+        const neighbor = neighbors[triangle * 3 + slot]
+        if (neighbor < 0 || visited.has(neighbor)) continue
+        if (tool === 'brush' && !near(neighbor)) continue
+        if (tool === 'fill' && this.faceNormal(neighbor, next).dot(own) < cosLimit) continue
+        visited.add(neighbor)
+        queue.push(neighbor)
+      }
+    }
+    return result
+  }
+
+  private paintHit(hit: THREE.Intersection): void {
+    const mesh = this.mesh
+    if (!mesh || !this.baseColors || hit.faceIndex === undefined || hit.faceIndex === null) return
+    const localPoint = mesh.worldToLocal(hit.point.clone())
+    const attribute = mesh.geometry.getAttribute('color') as THREE.BufferAttribute
+    const array = attribute.array as Float32Array
+    const color = this.brush.color
+    const roundPoint = (value: number): number => Math.round(value * 10000) / 10000
+    for (const triangle of this.trianglesToPaint(hit.faceIndex, localPoint)) {
+      const points = this.trianglePoints(triangle).map((point) => point.map(roundPoint)) as TrianglePoints
+      const key = paintKey(points)
+      const source = this.paintSource[triangle]
+      if (color === null) {
+        if (!source && !this.paintLayer.has(key)) continue
+        if (source) this.paintLayer.delete(source)
+        this.paintLayer.delete(key)
+        this.paintSource[triangle] = null
+      } else {
+        if (source === key && this.paintLayer.get(key)?.color === color) continue
+        if (source && source !== key) this.paintLayer.delete(source)
+        this.paintLayer.set(key, { points, color })
+        this.paintSource[triangle] = key
+      }
+      this.colorTriangle(array, triangle, color)
+      this.strokeChanged = true
+    }
+    attribute.needsUpdate = true
+  }
+
+  private finishPaintStroke = (): void => {
+    if (!this.painting) return
+    this.painting = false
+    cancelAnimationFrame(this.paintFrame)
+    this.controls.enabled = this.mode !== 'draw'
+    if (!this.strokeChanged) return
+    this.strokeChanged = false
+    this.emittedPaint = [...this.paintLayer.values()]
+    this.onPaintChange?.(this.emittedPaint)
   }
 
   setWireframe(enabled: boolean): void {
@@ -355,7 +548,7 @@ export class ModelViewer {
   setMode(mode: ViewerMode): void {
     this.mode = mode
     this.controls.enabled = mode !== 'draw'
-    this.renderer.domElement.style.cursor = mode === 'measure' || mode === 'pin' ? 'crosshair' : ''
+    this.renderer.domElement.style.cursor = mode === 'measure' || mode === 'pin' || mode === 'paint' ? 'crosshair' : ''
     if (mode !== 'move') {
       this.objectDrag = null
       if (this.selectedObject) this.applySelection(null)
@@ -875,6 +1068,14 @@ export class ModelViewer {
   private handlePointerDown = (event: PointerEvent): void => {
     this.pointerDown = { x: event.clientX, y: event.clientY }
     if (this.mode === 'move' && event.button === 0) this.startObjectDrag(event)
+    if (this.mode === 'paint' && event.button === 0) {
+      const hit = this.hitModel(event)
+      if (!hit) return
+      this.controls.enabled = false
+      this.painting = true
+      this.strokeChanged = false
+      this.paintHit(hit)
+    }
   }
 
   private handlePointerUp = (event: PointerEvent): void => {
@@ -908,6 +1109,16 @@ export class ModelViewer {
   }
 
   private handlePointerMove = (event: PointerEvent): void => {
+    if (this.mode === 'paint') {
+      if (!this.painting || !(event.buttons & 1) || this.brush.tool !== 'brush') return
+      cancelAnimationFrame(this.paintFrame)
+      const { clientX, clientY } = event
+      this.paintFrame = requestAnimationFrame(() => {
+        const hit = this.hitModel({ clientX, clientY } as PointerEvent)
+        if (hit) this.paintHit(hit)
+      })
+      return
+    }
     if (this.mode === 'move') {
       if (this.objectGizmoMode === 'translate') {
         this.dragObject(event)

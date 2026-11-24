@@ -70,7 +70,7 @@ export function runClaudeCode(
     '--allowedTools',
     tools.join(','),
     '--append-system-prompt',
-    systemPrompt(extra)
+    systemPrompt(extra, context.dir)
   ]
   if (sessionId) args.push('--resume', sessionId)
   if (settings.claudeModel) args.push('--model', settings.claudeModel)

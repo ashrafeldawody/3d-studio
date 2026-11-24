@@ -1,16 +1,12 @@
-import { FSWatcher, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, watch, writeFileSync } from 'fs'
-import { basename, extname, join } from 'path'
+import { FSWatcher, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, watch, writeFileSync } from 'fs'
+import { basename, dirname, extname, join } from 'path'
 import { findParts } from '@shared/scad'
-import type { ChatMessage, CliAgent, HistoryEntry, Operation, ProjectState, VectorArtwork } from '@shared/types'
+import type { ChatMessage, CliAgent, HistoryEntry, PlateSize, ProjectMeta, ProjectState, VectorArtwork } from '@shared/types'
+import { PaintRule, PaintedTriangle, parsePaintRules } from '@shared/paint'
 import { read3mf, readStl, safeName, writeBinaryStl } from './mesh'
 
 export const MODEL_FILE = 'model.scad'
 const HISTORY_LIMIT = 300
-
-interface ProjectMeta {
-  ops: Operation[]
-  part: string
-}
 
 interface ChatStore {
   messages: ChatMessage[]
@@ -24,9 +20,16 @@ const metaFile = (dir: string): string => join(studioDir(dir), 'project.json')
 const historyDir = (dir: string): string => join(studioDir(dir), 'history')
 const historyIndex = (dir: string): string => join(historyDir(dir), 'index.json')
 const chatFile = (dir: string): string => join(studioDir(dir), 'chat.json')
+const paintFile = (dir: string): string => join(studioDir(dir), 'paint.json')
+const draftFile = (dir: string): string => join(studioDir(dir), 'draft.json')
 export const assetsDir = (dir: string): string => join(dir, 'assets')
 
 const NEW_MODEL_TEMPLATE = ''
+const UNTITLED = 'Untitled'
+
+interface DraftInfo {
+  name: string
+}
 
 function readJson<T>(path: string, fallback: T): T {
   try {
@@ -57,18 +60,101 @@ export function createProject(dir: string, code = NEW_MODEL_TEMPLATE): void {
 export function loadProject(dir: string): ProjectState {
   ensureLayout(dir)
   const code = readFileSync(join(dir, MODEL_FILE), 'utf8')
-  const meta = readJson<ProjectMeta>(metaFile(dir), { ops: [], part: '' })
+  const meta = readMeta(dir)
   const { parts, defaultPart } = findParts(code)
   const part = meta.part && parts.includes(meta.part) ? meta.part : defaultPart
   return {
     dir,
-    name: basename(dir),
+    name: projectName(dir),
+    draft: isDraft(dir),
     code,
     ops: meta.ops ?? [],
+    plate: meta.plate ?? null,
     parts,
     part,
     assets: listAssets(dir),
-    history: listHistory(dir)
+    history: listHistory(dir),
+    paint: readPaint(dir)
+  }
+}
+
+const readDraft = (dir: string): DraftInfo | null => readJson<DraftInfo | null>(draftFile(dir), null)
+
+export const isDraft = (dir: string): boolean => existsSync(draftFile(dir))
+
+export function projectName(dir: string): string {
+  return readDraft(dir)?.name || basename(dir)
+}
+
+export function createDraft(root: string, name: string, code = NEW_MODEL_TEMPLATE): string {
+  let dir = join(root, `${Date.now()}`)
+  while (existsSync(dir)) dir = join(root, `${Date.now()}-${Math.floor(Math.random() * 1000)}`)
+  createProject(dir, code)
+  const info: DraftInfo = { name: name.trim() || UNTITLED }
+  writeFileSync(draftFile(dir), JSON.stringify(info))
+  return dir
+}
+
+export function draftHasContent(dir: string, code = readCode(dir)): boolean {
+  return code.trim() !== '' || listAssets(dir).length > 0
+}
+
+const BUSY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'])
+
+async function retryWhileBusy(action: () => void, attempts = 10): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      action()
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? ''
+      if (attempt >= attempts || !BUSY_CODES.has(code)) throw error
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
+}
+
+const removeTree = (dir: string): Promise<void> => retryWhileBusy(() => rmSync(dir, { recursive: true, force: true }))
+
+export async function discardDraft(dir: string): Promise<void> {
+  try {
+    await removeTree(dir)
+  } catch {
+    return
+  }
+}
+
+export async function moveProject(dir: string, target: string): Promise<void> {
+  mkdirSync(dirname(target), { recursive: true })
+  try {
+    await retryWhileBusy(() => renameSync(dir, target))
+  } catch {
+    cpSync(dir, target, { recursive: true })
+    await discardDraft(dir)
+  }
+  rmSync(draftFile(target), { force: true })
+}
+
+export function copyProject(dir: string, target: string): void {
+  mkdirSync(dirname(target), { recursive: true })
+  cpSync(dir, target, { recursive: true })
+  rmSync(draftFile(target), { force: true })
+}
+
+export function removeEmptyDrafts(root: string): void {
+  let entries: string[]
+  try {
+    entries = readdirSync(root)
+  } catch {
+    return
+  }
+  for (const entry of entries) {
+    const dir = join(root, entry)
+    try {
+      if (!isProject(dir) || !draftHasContent(dir)) rmSync(dir, { recursive: true, force: true })
+    } catch {
+      continue
+    }
   }
 }
 
@@ -89,8 +175,37 @@ export function readCode(dir: string): string {
   return readFileSync(join(dir, MODEL_FILE), 'utf8')
 }
 
-export function saveMeta(dir: string, meta: ProjectMeta): void {
-  writeFileSync(metaFile(dir), JSON.stringify(meta, null, 2))
+export function readMeta(dir: string): ProjectMeta {
+  return readJson<ProjectMeta>(metaFile(dir), { ops: [], part: '', plate: null })
+}
+
+export function readPaint(dir: string): PaintedTriangle[] {
+  return readJson<PaintedTriangle[]>(paintFile(dir), [])
+}
+
+export function savePaint(dir: string, paint: PaintedTriangle[]): void {
+  if (!paint.length) rmSync(paintFile(dir), { force: true })
+  else writeFileSync(paintFile(dir), JSON.stringify(paint))
+}
+
+export const PAINT_RULES_FILE = 'paint-rules.json'
+
+export function readPaintRules(dir: string): PaintRule[] {
+  const file = join(dir, PAINT_RULES_FILE)
+  if (!existsSync(file)) return []
+  try {
+    return parsePaintRules(readFileSync(file, 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+export function projectPlate(dir: string): PlateSize | null {
+  return readMeta(dir).plate ?? null
+}
+
+export function saveMeta(dir: string, meta: Partial<ProjectMeta>): void {
+  writeFileSync(metaFile(dir), JSON.stringify({ ...readMeta(dir), ...meta }, null, 2))
 }
 
 export function listHistory(dir: string): HistoryEntry[] {
@@ -155,6 +270,8 @@ export function importMeshFile(dir: string, filePath: string): ImportedMesh[] {
   if (extension === '.3mf') {
     const meshes = read3mf(data)
     if (!meshes.length) throw new Error('No printable objects were found in this 3MF file.')
+    const imported = meshes.flatMap((mesh) => mesh.paint ?? [])
+    if (imported.length) savePaint(dir, [...readPaint(dir), ...imported])
     return meshes.map((mesh) => {
       const name = uniqueName(mesh.name)
       writeFileSync(join(assetsDir(dir), `${name}.stl`), writeBinaryStl(mesh.triangles))
@@ -190,7 +307,7 @@ const PX_TO_MM = 25.4 / 96
 export function importArtwork(dir: string, artwork: VectorArtwork): { code: string; summary: string } {
   ensureLayout(dir)
   const used = new Set(listAssets(dir).map((name) => name.replace(/\.[^.]+$/, '')))
-  const base = safeName(artwork.fileName.replace(/\.svg$/i, ''))
+  const base = safeName(artwork.fileName.replace(/\.(svg|png|jpe?g|webp|bmp|gif)$/i, ''))
   let name = base
   let suffix = 2
   while (used.has(name)) name = `${base}-${suffix++}`
@@ -199,7 +316,10 @@ export function importArtwork(dir: string, artwork: VectorArtwork): { code: stri
   const naturalWidth = artwork.width * PX_TO_MM
   const width = Math.round(Math.min(Math.max(naturalWidth, 80), 150))
   const height = Math.round((width * artwork.height) / artwork.width)
-  const calls = artwork.colors.map(({ color, module }) => `    color("${color}") linear_extrude(${prefix}_thickness) scale(s) ${prefix}_${module}();`)
+  const unit = Math.round(artwork.width * 1000) / 1000
+  const calls = artwork.traced
+    ? [`    linear_extrude(${prefix}_thickness) scale(s) ${prefix}_outline();`]
+    : artwork.colors.map(({ color, module }) => `    color("${color}") linear_extrude(${prefix}_thickness) scale(s) ${prefix}_${module}();`)
   const code = [
     `use <assets/${name}.scad>`,
     '',
@@ -207,20 +327,24 @@ export function importArtwork(dir: string, artwork: VectorArtwork): { code: stri
     `${prefix}_thickness = 3;`,
     '',
     `module ${prefix}() {`,
-    `    s = ${prefix}_width / ${Math.round(artwork.width * 1000) / 1000};`,
+    `    s = ${prefix}_width / ${unit};`,
     ...calls,
     `}`,
     '',
     `${prefix}();`,
     ''
   ].join('\n')
+  const notes = artwork.warnings.length ? ` Notes from the conversion: ${artwork.warnings.join(' ')}` : ''
   const colours = artwork.colors.map(({ color, module }) => `${prefix}_${module}() is ${color}`).join(', ')
-  const summary =
-    `The SVG file "${artwork.fileName}" was converted exactly into 3D (no tracing or redrawing) and added to model.scad as the module ${prefix}(), ` +
-    `${width} x ${height} mm and ${prefix}_thickness mm thick. assets/${name}.scad holds the exact 2D artwork: one module per colour (${colours}), ` +
-    `all at the same scale, already cut so colours never overlap, plus ${prefix}_outline() for the whole silhouette. ` +
-    `Build on these modules (scale them with s = ${prefix}_width / ${Math.round(artwork.width * 1000) / 1000}) instead of redrawing the artwork; do not edit the asset file.` +
-    (artwork.warnings.length ? ` Notes from the conversion: ${artwork.warnings.join(' ')}` : '')
+  const summary = artwork.traced
+    ? `The photo "${artwork.fileName}" was turned into a flat cut-out shape by the app (background removed, outline traced exactly, nothing redrawn) and added to model.scad as the module ${prefix}(), ` +
+      `${width} x ${height} mm and ${prefix}_thickness mm thick. assets/${name}.scad holds the 2D shape as ${prefix}_outline() (scale it with s = ${prefix}_width / ${unit}). ` +
+      `Build on that module instead of drawing anything; do not edit the asset file. The shape follows the photo, so it can have thin parts (fingers, hair, straps): ` +
+      `keep a standing figure at least 3 mm thick and thicken thin parts with offset(r = 0.5) on the 2D module when needed.${notes}`
+    : `The SVG file "${artwork.fileName}" was converted exactly into 3D (no tracing or redrawing) and added to model.scad as the module ${prefix}(), ` +
+      `${width} x ${height} mm and ${prefix}_thickness mm thick. assets/${name}.scad holds the exact 2D artwork: one module per colour (${colours}), ` +
+      `all at the same scale, already cut so colours never overlap, plus ${prefix}_outline() for the whole silhouette. ` +
+      `Build on these modules (scale them with s = ${prefix}_width / ${unit}) instead of redrawing the artwork; do not edit the asset file.${notes}`
   return { code, summary }
 }
 

@@ -1,7 +1,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { basename, extname, join, relative as relativePath } from 'path'
 import type { ChatAttachments, ChatEvent, ChatFile, ChatImage, ChatMessage, ChatPin, Operation, RenderResult, ViewName } from '@shared/types'
-import { renderModel, summariseRender } from '../openscad'
+import { imageFileName, outlineRequest } from '@shared/chat'
+import { cachedPreviewColors, describePreviewColors, renderModel, summariseRender } from '../openscad'
+import { OUTLINE_MODEL_MB, traceOutline } from '../outline'
 import { importArtwork, importMeshFile, loadChat, readCode, saveChat, snapshot, studioDir, writeCode } from '../project'
 import { loadSettings } from '../settings'
 import { AiRunContext } from './context'
@@ -42,8 +44,10 @@ export async function sendChat(
   const signal = controller.signal
   const startCode = readCode(request.dir)
   snapshot(request.dir, 'Before AI change', 'save')
+  let roundTexts: string[] = []
   const addMessage = (role: ChatMessage['role'], text: string, thumbnails?: string[]): ChatMessage => {
     const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, text, createdAt: Date.now(), thumbnails }
+    if (role === 'assistant') roundTexts.push(text)
     store.messages.push(message)
     saveChat(request.dir, store)
     host.emit({ type: 'message', message })
@@ -73,39 +77,52 @@ export async function sendChat(
   const fileNotes = shareAttachedFiles(request.dir, request.attachments.files ?? [], settings.aiProvider === 'openrouter', addMessage)
   host.emit({ type: 'busy', busy: true })
   try {
-    const labelled = images.map((image) => ({ label: image.name, dataUrl: image.dataUrl }))
+    const labelled = images.map((image, index) => ({ label: `Image ${index + 1}: ${image.name}`, dataUrl: image.dataUrl }))
     if (settings.attachViewToAi && !images.some((image) => image.name.startsWith('Annotated'))) {
       const view = await host.captureView('iso')
       if (view) labelled.push({ label: 'Current preview (3D view)', dataUrl: view })
     }
-    let prompt = [fullPrompt, ...artworkNotes, fileNotes].filter(Boolean).join('\n\n')
-    for (let round = 0; round <= MAX_AUTO_FIX_ROUNDS; round++) {
+    const previewColors = describePreviewColors(cachedPreviewColors({ dir: request.dir, code: startCode, ops: request.ops, part: request.part }))
+    let prompt = [fullPrompt, ...artworkNotes, fileNotes, previewColors].filter(Boolean).join('\n\n')
+    const outlined = new Set<string>()
+    let first = true
+    let fixes = 0
+    while (true) {
+      roundTexts = []
       const provider = settings.aiProvider
       if (provider === 'claude-code') {
-        const imagePaths = round === 0 ? saveAttachmentImages(request.dir, labelled) : []
+        const imagePaths = first ? saveAttachmentImages(request.dir, labelled) : []
         const result = await runClaudeCode(context, prompt, store.claudeSessionId, imagePaths)
         store.claudeSessionId = result.sessionId
         saveChat(request.dir, store)
         if (result.isError) break
       } else if (provider === 'codex' || provider === 'grok' || provider === 'agy') {
-        const imagePaths = round === 0 ? saveAttachmentImages(request.dir, labelled) : []
+        const imagePaths = first ? saveAttachmentImages(request.dir, labelled) : []
         const result = await runCliAgent(provider, context, prompt, store.agentSessions?.[provider], imagePaths)
         store.agentSessions = { ...store.agentSessions, [provider]: result.sessionId }
         saveChat(request.dir, store)
         if (result.isError) break
       } else {
         const transcript = (store.openrouterTranscript ?? []) as ApiMessage[]
-        store.openrouterTranscript = await runOpenRouter(context, prompt, transcript, round === 0 ? labelled : [])
+        store.openrouterTranscript = await runOpenRouter(context, prompt, transcript, first ? labelled : [])
         saveChat(request.dir, store)
       }
-      if (signal.aborted || !settings.autoFixRenderErrors) break
+      first = false
+      if (signal.aborted) break
+      const outlineNote = await traceRequestedImage(request.dir, images, roundTexts, outlined, context.writeCode, addMessage)
+      if (outlineNote) {
+        prompt = outlineNote
+        continue
+      }
+      if (!settings.autoFixRenderErrors) break
       if (readCode(request.dir) === startCode) break
       const check = await context.render()
       if (check.ok) break
-      if (round === MAX_AUTO_FIX_ROUNDS) {
+      if (fixes === MAX_AUTO_FIX_ROUNDS) {
         addMessage('error', `The model still does not render:\n${summariseRender(check)}`)
         break
       }
+      fixes++
       addMessage('info', 'The model does not render yet; asking the assistant to fix it.')
       prompt = `The model fails to render. Fix it.\n\n${summariseRender(check)}`
     }
@@ -171,12 +188,9 @@ function uniqueFileName(folder: string, name: string): string {
 const formatSize = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} bytes`
 
-function importAttachedArtwork(
-  dir: string,
-  images: ChatImage[],
-  writeModel: (code: string) => void,
-  addMessage: (role: ChatMessage['role'], text: string) => ChatMessage
-): string[] {
+type MessageWriter = (role: ChatMessage['role'], text: string, thumbnails?: string[]) => ChatMessage
+
+function importAttachedArtwork(dir: string, images: ChatImage[], writeModel: (code: string) => void, addMessage: MessageWriter): string[] {
   const notes: string[] = []
   for (const image of images) {
     if (!image.artwork) continue
@@ -186,12 +200,73 @@ function importAttachedArtwork(
       writeModel(current ? `${current}\n\n${imported.code}` : imported.code)
       notes.push(imported.summary)
       const warnings = image.artwork.warnings.length ? `\n${image.artwork.warnings.join('\n')}` : ''
-      addMessage('info', `Added ${image.artwork.fileName} exactly as drawn, in ${image.artwork.colors.length} colour${image.artwork.colors.length === 1 ? '' : 's'}.${warnings}`)
+      const added = image.artwork.traced
+        ? `Added the shape cut out of ${image.artwork.fileName} as a flat piece.`
+        : `Added ${image.artwork.fileName} exactly as drawn, in ${image.artwork.colors.length} colour${image.artwork.colors.length === 1 ? '' : 's'}.`
+      addMessage('info', `${added}${warnings}`, image.outline ? [image.outline] : undefined)
     } catch (error) {
       addMessage('error', `Could not convert ${image.artwork.fileName}: ${(error as Error).message}`)
     }
   }
   return notes
+}
+
+interface ImageSource {
+  buffer: Buffer
+  fileName: string
+  traced: boolean
+}
+
+function attachedImageSource(dir: string, images: ChatImage[], reference: string): ImageSource | null {
+  const numbered = /^(?:image|photo)?\s*(\d+)$/i.exec(reference)
+  if (numbered) {
+    const image = images[Number(numbered[1]) - 1]
+    if (!image) return null
+    return { buffer: Buffer.from(image.dataUrl.split(',')[1], 'base64'), fileName: imageFileName(image.name), traced: Boolean(image.artwork) }
+  }
+  const file = join(studioDir(dir), 'attachments', basename(reference))
+  if (!existsSync(file)) return null
+  return { buffer: readFileSync(file), fileName: basename(file), traced: false }
+}
+
+async function traceRequestedImage(
+  dir: string,
+  images: ChatImage[],
+  texts: string[],
+  outlined: Set<string>,
+  writeModel: (code: string) => void,
+  addMessage: MessageWriter
+): Promise<string | null> {
+  const reference = texts.map(outlineRequest).find((value): value is string => value !== null)
+  if (reference === undefined) return null
+  if (outlined.has(reference)) return `Image ${reference} is already traced and its modules were described above. Continue with the user's request using them.`
+  outlined.add(reference)
+  const source = attachedImageSource(dir, images, reference)
+  if (!source) {
+    return `There is no image "${reference}" to trace. Use the number of an image in the current request (the user attached ${images.length}) or the file name of a photo from an earlier message, or ask the user to attach the photo again.`
+  }
+  if (source.traced) return `Image ${reference} is already traced and its modules were described above. Continue with the user's request using them.`
+  const { fileName } = source
+  addMessage('tool', `Cutting the shape out of ${fileName}`)
+  let lastStep = -1
+  try {
+    const result = await traceOutline(source.buffer, fileName, (progress) => {
+      if (progress.phase !== 'download') return
+      const step = Math.floor(progress.percent / 25) * 25
+      if (step <= lastStep) return
+      lastStep = step
+      addMessage('tool', step === 0 ? `Downloading the cut-out model (${OUTLINE_MODEL_MB} MB, one time only)` : `Downloading the cut-out model: ${step}%`)
+    })
+    const imported = importArtwork(dir, result.artwork)
+    const current = readCode(dir).trimEnd()
+    writeModel(current ? `${current}\n\n${imported.code}` : imported.code)
+    addMessage('info', `Cut the shape out of ${fileName}: ${result.pieces === 1 ? 'one piece' : `${result.pieces} pieces`}.`, [result.preview])
+    return `${imported.summary}\n\nNow continue with the user's request using these modules.`
+  } catch (error) {
+    const reason = (error as Error).message
+    addMessage('error', `Could not cut the shape out of ${fileName}: ${reason}`)
+    return `The app could not trace image ${reference}: ${reason}. Tell the user in one sentence and suggest what would help (a photo with a clearer subject, or an SVG).`
+  }
 }
 
 function describePins(pins: ChatPin[]): string {

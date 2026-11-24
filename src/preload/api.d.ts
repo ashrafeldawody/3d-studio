@@ -1,3 +1,4 @@
+import type { PaintRule, PaintedTriangle } from '@shared/paint'
 import type {
   RenderedObject,
   CliAgent,
@@ -10,6 +11,9 @@ import type {
   MenuCommand,
   Operation,
   OpenRouterModel,
+  OutlineProgress,
+  OutlineResult,
+  ProjectMeta,
   ProjectState,
   RenderResult,
   Settings,
@@ -44,9 +48,14 @@ export interface StudioApi {
     onOpenRequest(callback: (paths: string[]) => void): () => void
     onConvertSvg(callback: (request: { id: string; text: string; fileName: string }) => void): () => void
     convertedSvg(payload: { id: string; artwork?: VectorArtwork; error?: string }): void
+    canLeave(currentCode: string | null): Promise<boolean>
+    saveAs(): Promise<ProjectState | null>
+    onReplaced(callback: (state: ProjectState | null) => void): () => void
     close(): Promise<void>
-    save(payload: { code: string; ops: Operation[]; part: string; label?: string }): Promise<HistoryEntry[]>
-    saveMeta(payload: { ops: Operation[]; part: string }): Promise<void>
+    save(payload: ProjectMeta & { code: string; label?: string }): Promise<HistoryEntry[]>
+    saveMeta(payload: ProjectMeta): Promise<void>
+    savePaint(paint: PaintedTriangle[]): Promise<void>
+    paintRules(): Promise<PaintRule[]>
     history(): Promise<HistoryEntry[]>
     restore(id: string): Promise<{ code: string; history: HistoryEntry[] }>
     reveal(): Promise<void>
@@ -76,6 +85,10 @@ export interface StudioApi {
   capture: {
     onRequest(callback: (request: CaptureRequest) => void): () => void
     respond(id: string, dataUrl: string | null): void
+  }
+  outline: {
+    trace(payload: { dataUrl: string; fileName: string }): Promise<OutlineResult>
+    onProgress(callback: (progress: OutlineProgress) => void): () => void
   }
 }
 

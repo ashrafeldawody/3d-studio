@@ -20,6 +20,7 @@ interface Props {
     objects: SlicerObject[]
     colorMap: Record<string, number>
     settings: Record<string, string>
+    openAfterSave: boolean
   }): Promise<void>
   onClose(): void
 }
@@ -139,6 +140,7 @@ export function SlicerDialog({ app, projectName, parts, currentPart, modelColors
   saveCallback.current = onSavePreferences
   const [infill, setInfill] = useState(saved?.infill ?? '15%')
   const [brim, setBrim] = useState(saved?.brim ?? false)
+  const [openAfterSave, setOpenAfterSave] = useState(saved?.openAfterSave ?? true)
   const selectable = parts.length ? parts : ['']
   const [objects, setObjects] = useState<SlicerObject[]>(
     (currentPart ? [currentPart] : selectable.slice(0, 1)).map((part) => ({ name: part || projectName, part, filament: 1, copies: 1 }))
@@ -179,14 +181,14 @@ export function SlicerDialog({ app, projectName, parts, currentPart, modelColors
 
   useEffect(() => {
     if (!presets || !printer) return
-    const timer = setTimeout(() => saveCallback.current({ printer, process, filaments, colorMap, infill, brim }), 300)
+    const timer = setTimeout(() => saveCallback.current({ printer, process, filaments, colorMap, infill, brim, openAfterSave }), 300)
     return () => clearTimeout(timer)
-  }, [presets, printer, process, filaments, colorMap, infill, brim])
+  }, [presets, printer, process, filaments, colorMap, infill, brim, openAfterSave])
 
   const submit = async (): Promise<void> => {
     setBusy(true)
     setError(null)
-    onSavePreferences({ printer, process, filaments, colorMap, infill, brim })
+    onSavePreferences({ printer, process, filaments, colorMap, infill, brim, openAfterSave })
     const settings: Record<string, string> = { enable_prime_tower: '0', sparse_infill_density: infill }
     if (brim) {
       settings.brim_type = 'outer_only'
@@ -194,7 +196,7 @@ export function SlicerDialog({ app, projectName, parts, currentPart, modelColors
     }
     try {
       const safeMap = Object.fromEntries(Object.entries(colorMap).map(([color, slot]) => [color, Math.min(filaments.length, Math.max(1, slot))]))
-      await onExport({ printer, process, filaments, objects, colorMap: safeMap, settings })
+      await onExport({ printer, process, filaments, objects, colorMap: safeMap, settings, openAfterSave })
       onClose()
     } catch (exportError) {
       setError((exportError as Error).message)
@@ -353,6 +355,12 @@ export function SlicerDialog({ app, projectName, parts, currentPart, modelColors
         )}
         {error && <div className="error-text">{error}</div>}
         <div className="modal-actions">
+          {presets && (
+            <label className="checkbox open-after-save">
+              <input type="checkbox" checked={openAfterSave} onChange={(event) => setOpenAfterSave(event.target.checked)} />
+              Open in {SLICER_APP_LABEL[app]} after saving
+            </label>
+          )}
           <button onClick={onClose}>Cancel</button>
           <button className="primary" disabled={busy || !presets || !printer || !process} onClick={submit}>
             {busy ? 'Exporting...' : 'Export .3mf'}

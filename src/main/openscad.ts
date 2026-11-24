@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { join } from 'path'
 import { COLOR_ECHO_PREFIX, GeneratedSource, generateColorPass, generateWithOperations, geometryStatements, isolateStatement, sceneObjects } from '@shared/scad'
 import type { ColorPart, MeshStats, Operation, RenderMessage, RenderResult, RenderedObject } from '@shared/types'
-import { Triangle, analyseMesh, readStl, writeBinaryStl } from './mesh'
+import { finalizeMesh, mergeStls } from './meshJobs'
 import { loadSettings } from './settings'
 
 export const RENDER_SOURCE_NAME = '.studio-render.scad'
@@ -25,7 +25,7 @@ interface PassResult {
   log: string
   errors: RenderMessage[]
   warnings: RenderMessage[]
-  triangles: Triangle[] | null
+  stlPath: string | null
   empty: boolean
   cancelled: boolean
   startError?: string
@@ -106,18 +106,17 @@ function runPass(request: RenderRequest, channel: string, generated: GeneratedSo
       rmSync(sourcePath, { force: true })
       const { errors, warnings } = parseMessages(log, generated.mapLine)
       const produced = code === 0 && !signal && existsSync(outputPath)
-      const triangles = produced ? readStl(new Uint8Array(readFileSync(outputPath))) : null
-      const empty = /top level object is empty|no top level geometry/i.test(log) || (triangles !== null && !triangles.length)
-      resolve({ log, errors, warnings, triangles, empty, cancelled: Boolean(signal) })
+      const empty = /top level object is empty|no top level geometry/i.test(log)
+      resolve({ log, errors, warnings, stlPath: produced ? outputPath : null, empty, cancelled: Boolean(signal) })
     })
   })
 }
 
 function passFailure(text: string): PassResult {
-  return { log: text, errors: [{ text }], warnings: [], triangles: null, empty: false, cancelled: false, startError: text }
+  return { log: text, errors: [{ text }], warnings: [], stlPath: null, empty: false, cancelled: false, startError: text }
 }
 
-const passFailed = (pass: PassResult): boolean => !pass.cancelled && !pass.triangles && (!pass.empty || pass.errors.length > 0)
+const passFailed = (pass: PassResult): boolean => !pass.cancelled && !pass.stlPath && (!pass.empty || pass.errors.length > 0)
 
 const failureErrors = (pass: PassResult): RenderMessage[] => (pass.errors.length ? pass.errors : [{ text: 'OpenSCAD could not render the model' }])
 
@@ -155,7 +154,7 @@ function cacheKey(request: RenderRequest): string {
 
 const cacheDir = (dir: string): string => join(dir, '.studio', 'render-cache')
 
-function readCache(request: RenderRequest, key: string): RenderResult | null {
+async function readCache(request: RenderRequest, key: string): Promise<RenderResult | null> {
   const manifestPath = join(cacheDir(request.dir), 'manifest.json')
   if (!existsSync(manifestPath)) return null
   try {
@@ -165,7 +164,7 @@ function readCache(request: RenderRequest, key: string): RenderResult | null {
       color,
       stl: new Uint8Array(readFileSync(join(cacheDir(request.dir), `part-${index}.stl`)))
     }))
-    const stl = parts.length === 1 ? parts[0].stl : writeBinaryStl(parts.flatMap((part) => readStl(part.stl)))
+    const stl = parts.length === 1 ? parts[0].stl : await mergeStls(parts.map((part) => part.stl))
     return { ok: true, stl, parts, stats: manifest.stats, log: manifest.log, errors: [], warnings: manifest.warnings, durationMs: 0 }
   } catch {
     return null
@@ -186,11 +185,30 @@ function writeCache(request: RenderRequest, key: string, result: RenderResult): 
   }
 }
 
+export function cachedPreviewColors(request: RenderRequest): string[] | null {
+  const manifestPath = join(cacheDir(request.dir), 'manifest.json')
+  if (!existsSync(manifestPath)) return null
+  try {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as CacheManifest
+    return manifest.key === cacheKey(request) ? manifest.colors : null
+  } catch {
+    return null
+  }
+}
+
+export function describePreviewColors(colors: string[] | null): string {
+  if (!colors) return ''
+  const named = colors.filter(Boolean)
+  if (!named.length) return 'Colours in the current preview: none. Every piece shows in the app default orange because the code has no color() calls.'
+  const uncoloured = colors.length > named.length ? ' Pieces without color() show in the app default orange.' : ''
+  return `Colours in the current preview: ${named.join(', ')}.${uncoloured} These come straight from the color() calls in the code.`
+}
+
 export async function renderModel(request: RenderRequest): Promise<RenderResult> {
   const channel = request.channel ?? `${request.dir}:preview`
   if (request.outputName || channel !== `${request.dir}:preview`) return renderFresh(request)
   const key = cacheKey(request)
-  const cached = readCache(request, key)
+  const cached = await readCache(request, key)
   if (cached) {
     cancelChannel(channel)
     return cached
@@ -225,7 +243,6 @@ async function renderFresh(request: RenderRequest): Promise<RenderResult> {
   if (base.cancelled) return finish({ ok: false, log: base.log, errors: [{ text: 'Render cancelled' }], warnings: base.warnings })
   if (passFailed(base)) return finish({ ok: false, log: base.log, errors: failureErrors(base), warnings: base.warnings })
   const colors = findColors(base.log)
-  const uncoloured = base.triangles ?? []
   const warnings = colors.length ? base.warnings.filter((warning) => !/top level/i.test(warning.text)) : base.warnings
   const blankPlate = (): RenderResult =>
     finish({
@@ -234,42 +251,21 @@ async function renderFresh(request: RenderRequest): Promise<RenderResult> {
       errors: [],
       warnings: warnings.filter((warning) => !/top level object is empty|no top level geometry/i.test(warning.text))
     })
-  if (!colors.length && !uncoloured.length) return base.errors.length ? finish({ ok: false, log: base.log, errors: base.errors, warnings }) : blankPlate()
+  if (!colors.length && !base.stlPath) return base.errors.length ? finish({ ok: false, log: base.log, errors: base.errors, warnings }) : blankPlate()
   const passes = await Promise.all(
     colors.map((color, index) =>
-      runPass(request, channel, generateColorPass(request.code, request.ops, color, uncoloured.length > 0), passSource(index + 1), passOutput(index + 1))
+      runPass(request, channel, generateColorPass(request.code, request.ops, color, base.stlPath !== null), passSource(index + 1), passOutput(index + 1))
     )
   )
   if (passes.some((pass) => pass.cancelled)) return finish({ ok: false, log: base.log, errors: [{ text: 'Render cancelled' }], warnings })
   const failed = passes.find(passFailed)
   if (failed) return finish({ ok: false, log: failed.log, errors: failureErrors(failed), warnings })
-  const meshes: { color: string; triangles: Triangle[] }[] = []
-  if (uncoloured.length) meshes.push({ color: '', triangles: uncoloured })
-  passes.forEach((pass, index) => {
-    if (pass.triangles?.length) meshes.push({ color: colors[index], triangles: pass.triangles })
-  })
-  if (!meshes.length) return blankPlate()
-  const parts: ColorPart[] = meshes.map((mesh) => ({ color: mesh.color, stl: writeBinaryStl(mesh.triangles) }))
-  const stl = parts.length === 1 ? parts[0].stl : writeBinaryStl(meshes.flatMap((mesh) => mesh.triangles))
+  const outputs = [{ color: '', path: base.stlPath }, ...passes.map((pass, index) => ({ color: colors[index], path: pass.stlPath }))]
+  const mesh = await finalizeMesh(outputs.filter((output): output is { color: string; path: string } => output.path !== null))
+  if (!mesh) return blankPlate()
+  const { stl, parts, stats } = mesh
   if (request.outputName) writeFileSync(join(request.dir, '.studio', request.outputName), stl)
-  const stats = combineStats(meshes.map((mesh) => analyseMesh(mesh.triangles)))
   return finish({ ok: true, stl, parts, stats, log: base.log, errors: base.errors, warnings })
-}
-
-function combineStats(all: MeshStats[]): MeshStats {
-  const axes = [0, 1, 2]
-  const min = axes.map((axis) => Math.min(...all.map((stats) => stats.min[axis]))) as [number, number, number]
-  const max = axes.map((axis) => Math.max(...all.map((stats) => stats.max[axis]))) as [number, number, number]
-  const sum = (pick: (stats: MeshStats) => number): number => all.reduce((total, stats) => total + pick(stats), 0)
-  return {
-    triangles: sum((stats) => stats.triangles),
-    min,
-    max,
-    size: axes.map((axis) => Math.round((max[axis] - min[axis]) * 1000) / 1000) as [number, number, number],
-    volumeCm3: Math.round(sum((stats) => stats.volumeCm3) * 100) / 100,
-    shells: sum((stats) => stats.shells),
-    nonManifoldEdges: sum((stats) => stats.nonManifoldEdges)
-  }
 }
 
 const objectCache = new Map<string, ColorPart[] | null>()
@@ -319,7 +315,7 @@ export function summariseRender(result: RenderResult): string {
       `Size: ${s.size[0]} x ${s.size[1]} x ${s.size[2]} mm (x from ${s.min[0]} to ${s.max[0]}, y from ${s.min[1]} to ${s.max[1]}, z from ${s.min[2]} to ${s.max[2]}).`,
       `Volume: ${s.volumeCm3} cm3, ${s.triangles} triangles, ${s.shells} separate piece(s), ${s.nonManifoldEdges} non-manifold edges.`
     )
-    if (result.parts && result.parts.length > 1) lines.push(`Colours: ${result.parts.map((part) => part.color || 'default').join(', ')}.`)
+    if (result.parts?.some((part) => part.color)) lines.push(`Colours: ${result.parts.map((part) => part.color || 'default').join(', ')}.`)
     if (Math.abs(s.min[2]) > 0.01) lines.push(`Note: lowest point is z=${s.min[2]}, not on the bed (z=0).`)
   } else {
     lines.push('Render FAILED.')

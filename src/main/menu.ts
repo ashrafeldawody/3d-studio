@@ -3,6 +3,7 @@ import { existsSync } from 'fs'
 import { basename } from 'path'
 import type { MenuCommand, SlicerApp, ViewName } from '@shared/types'
 import { SLICER_APP_LABEL } from '@shared/types'
+import { isDraft } from './project'
 import { loadSettings } from './settings'
 
 const VIEWS: { view: ViewName; label: string; accelerator: string }[] = [
@@ -19,6 +20,7 @@ export function buildAppMenu(window: BrowserWindow, projectDir: string | null): 
   const send = (command: MenuCommand): void => window.webContents.send('menu:command', command)
   const settings = loadSettings()
   const projectOpen = Boolean(projectDir)
+  const projectSaved = Boolean(projectDir && !isDraft(projectDir))
   const recent = settings.recentProjects.filter((dir) => existsSync(dir))
   const recentItems: MenuItemConstructorOptions[] = recent.length
     ? [
@@ -38,7 +40,7 @@ export function buildAppMenu(window: BrowserWindow, projectDir: string | null): 
     {
       label: '&File',
       submenu: [
-        { label: '&New Project...', accelerator: 'CmdOrCtrl+N', click: () => send({ type: 'newProject' }) },
+        { label: '&New Project', accelerator: 'CmdOrCtrl+N', click: () => send({ type: 'newProject' }) },
         { label: '&Open File (STL / 3MF / SVG / SCAD)...', accelerator: 'CmdOrCtrl+O', click: () => send({ type: 'openFile' }) },
         { label: 'Open &Project Folder...', accelerator: 'CmdOrCtrl+Shift+O', click: () => send({ type: 'openProject' }) },
         { label: 'Open &Recent', submenu: recentItems },
@@ -46,6 +48,7 @@ export function buildAppMenu(window: BrowserWindow, projectDir: string | null): 
         { label: '&Import STL / 3MF / SVG / SCAD...', accelerator: 'CmdOrCtrl+I', click: () => send({ type: 'importModels' }) },
         { type: 'separator' },
         { label: '&Save', accelerator: 'CmdOrCtrl+S', enabled: projectOpen, click: () => send({ type: 'save' }) },
+        { label: 'Save Project &As...', accelerator: 'CmdOrCtrl+Shift+S', enabled: projectOpen, click: () => send({ type: 'saveAs' }) },
         {
           label: '&Export',
           enabled: projectOpen,
@@ -59,7 +62,7 @@ export function buildAppMenu(window: BrowserWindow, projectDir: string | null): 
           ]
         },
         { type: 'separator' },
-        { label: 'Show Project &Folder', enabled: projectOpen, click: () => projectDir && shell.openPath(projectDir) },
+        { label: 'Show Project &Folder', enabled: projectSaved, click: () => projectDir && shell.openPath(projectDir) },
         { label: '&Close Project', accelerator: 'CmdOrCtrl+W', enabled: projectOpen, click: () => send({ type: 'closeProject' }) },
         { type: 'separator' },
         { label: 'Printer and &Build Plate...', click: () => send({ type: 'settings' }) },

@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { OpenRouterModel, ViewName } from '@shared/types'
 import { analyseMesh, readStl } from '../mesh'
-import { listAssets } from '../project'
+import { PAINT_RULES_FILE, listAssets, readPaintRules } from '../project'
+import { parsePaintRules } from '@shared/paint'
 import { summariseRender } from '../openscad'
 import { loadSettings } from '../settings'
 import { AiRunContext, describeOperations, numberedCode } from './context'
@@ -128,6 +129,18 @@ const TOOLS = [
         required: ['file']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'write_paint_rules',
+      description: `Replace ${PAINT_RULES_FILE}, the colour painting rules applied to the rendered mesh. Pass "[]" to remove all rule painting.`,
+      parameters: {
+        type: 'object',
+        properties: { rules_json: { type: 'string', description: 'JSON list of paint rules, as described in the instructions' } },
+        required: ['rules_json']
+      }
+    }
   }
 ]
 
@@ -151,6 +164,7 @@ async function runTool(context: AiRunContext, call: ToolCall, vision: boolean): 
           `model.scad:\n${numberedCode(context.readCode())}`,
           `Current part: ${context.part || '(none)'}`,
           `Assets: ${assets.length ? assets.join(', ') : '(none)'}`,
+          `${PAINT_RULES_FILE}: ${JSON.stringify(readPaintRules(context.dir))}`,
           describeOperations(context.ops)
         ].join('\n\n')
       }
@@ -172,6 +186,17 @@ async function runTool(context: AiRunContext, call: ToolCall, vision: boolean): 
     }
     case 'render_model':
       return { text: summariseRender(await context.render()) }
+    case 'write_paint_rules': {
+      try {
+        const rules = parsePaintRules(args.rules_json ?? '')
+        const file = join(context.dir, PAINT_RULES_FILE)
+        if (rules.length) writeFileSync(file, JSON.stringify(rules, null, 2))
+        else rmSync(file, { force: true })
+        return { text: `Saved ${rules.length} paint rule(s). Look at the model to check the painting.` }
+      } catch (error) {
+        return { text: `Error: ${(error as Error).message}` }
+      }
+    }
     case 'view_model': {
       const view = (VIEWS.includes(args.view as ViewName) ? args.view : 'iso') as ViewName
       const result = await context.render()
@@ -215,6 +240,8 @@ function toolLabel(call: ToolCall): string {
       return `Looking at the ${args.view ?? 'iso'} view`
     case 'inspect_asset':
       return `Inspecting ${args.file ?? 'asset'}`
+    case 'write_paint_rules':
+      return 'Painting colours'
     default:
       return call.function.name
   }
@@ -264,7 +291,8 @@ export async function runOpenRouter(
   const system: ApiMessage = {
     role: 'system',
     content: systemPrompt(
-      'Use the tools to read, edit, render and look at the model. Always call read_model before your first edit in a conversation turn.'
+      'Use the tools to read, edit, render and look at the model. Always call read_model before your first edit in a conversation turn.',
+      context.dir
     )
   }
   for (let step = 0; step < MAX_STEPS; step++) {

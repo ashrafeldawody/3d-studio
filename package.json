@@ -12,7 +12,8 @@
     "dist": "electron-vite build && electron-builder --win"
   },
   "dependencies": {
-    "fflate": "^0.8.3"
+    "fflate": "^0.8.3",
+    "onnxruntime-node": "^1.30.0"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.8.0",
@@ -44,7 +45,10 @@
     },
     "files": [
       "out/**/*",
-      "resources/icon.png"
+      "resources/icon.png",
+      "!node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
     ],
     "win": {
       "target": "nsis",
@@ -66,6 +70,9 @@
         "name": "OpenSCAD model",
         "role": "Editor"
       }
+    ],
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/**"
     ]
   }
 }

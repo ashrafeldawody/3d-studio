@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatPin, ColorPart, MeshStats, Operation, RenderedObject, Vector3, ViewName } from '@shared/types'
-import { BoxGizmoMode, ModelViewer, ObjectGizmoMode, PinHit, SnapKind, ViewerContext, ViewerMode } from '../lib/viewer'
+import type { PaintRule, PaintedTriangle } from '@shared/paint'
+import { BoxGizmoMode, ModelViewer, ObjectGizmoMode, PaintBrush, PinHit, SnapKind, ViewerContext, ViewerMode } from '../lib/viewer'
 import { SHAPES, ShapeKind } from '../lib/shapes'
 import { ColorPalette, ContextMenu, FILAMENT_COLORS, MenuEntry } from './ContextMenu'
 import { AiActivityState, AiViewerOverlay } from './AiActivity'
@@ -36,9 +37,12 @@ interface Props {
   onObjectDelete(index: number): void
   onObjectDuplicate(index: number, offset: Vector3): void
   onPartAction(action: PartAction): void
-  focus: { index: number; token: number } | null
+  focus?: { index: number; token: number } | null
   onAddShape(shape: ShapeKind): void
-  onSelection(index: number | null): void
+  onSelection?(index: number | null): void
+  paint: PaintedTriangle[]
+  paintRules: PaintRule[]
+  onPaintChange(paint: PaintedTriangle[]): void
 }
 
 export type PartAction =
@@ -69,8 +73,14 @@ const MODE_BUTTONS: { mode: ViewerMode; label: string; title: string }[] = [
   { mode: 'move', label: 'Move', title: 'Click a part to select it, then drag it around the plate' },
   { mode: 'measure', label: 'Measure', title: 'Click two points on the model' },
   { mode: 'pin', label: 'Pin', title: 'Click the model to drop numbered pins for the AI' },
-  { mode: 'draw', label: 'Draw', title: 'Draw on the view to show the AI what you mean' }
+  { mode: 'draw', label: 'Draw', title: 'Draw on the view to show the AI what you mean' },
+  { mode: 'paint', label: 'Paint', title: 'Paint colours onto the model, like the colour painting in Orca Slicer' }
 ]
+
+const PAINT_HINTS: Record<PaintBrush['tool'], string> = {
+  brush: 'Drag on the model to paint · drag beside the model to turn the view · Ctrl+Z undoes a stroke',
+  fill: 'Click a surface: it fills until a sharp edge · lower the edge angle if it spreads too far'
+}
 
 const SNAP_LABELS: Record<SnapKind, string> = {
   corner: 'Corner',
@@ -106,6 +116,8 @@ export function Viewer(props: Props) {
   const [selectedObject, setSelectedObject] = useState<number | null>(null)
   const [menu, setMenu] = useState<ViewerContext | null>(null)
   const [gizmoMode, setGizmoMode] = useState<ObjectGizmoMode>('translate')
+  const [brush, setBrush] = useState<PaintBrush>({ color: FILAMENT_COLORS[4].hex, tool: 'brush', radius: 2, angle: 30 })
+  const paintHistory = useRef<PaintedTriangle[][]>([])
 
   useEffect(() => {
     const instance = new ModelViewer(host.current!)
@@ -134,11 +146,15 @@ export function Viewer(props: Props) {
     instance.onEditCommit = (operation) => callbacks.current.onEditOperation(operation)
     instance.onObjectSelect = (index) => {
       setSelectedObject(index)
-      callbacks.current.onSelection(index)
+      callbacks.current.onSelection?.(index)
     }
     instance.onContextMenu = (context) => {
       setQuick(null)
       setMenu(context)
+    }
+    instance.onPaintChange = (next) => {
+      paintHistory.current = [...paintHistory.current.slice(-49), callbacks.current.paint]
+      callbacks.current.onPaintChange(next)
     }
     instance.onObjectMove = (index, delta) => callbacks.current.onObjectMove(index, delta)
     instance.onObjectRotate = (index, axis, degrees, center) => callbacks.current.onObjectRotate(index, axis, degrees, center)
@@ -170,6 +186,44 @@ export function Viewer(props: Props) {
   useEffect(() => {
     viewer.current?.setBoxGizmoMode(boxMode)
   }, [boxMode])
+
+  useEffect(() => {
+    viewer.current?.setPaint(props.paint)
+  }, [props.paint])
+
+  useEffect(() => {
+    viewer.current?.setPaintRules(props.paintRules)
+  }, [props.paintRules, model])
+
+  useEffect(() => {
+    viewer.current?.setPaintBrush(brush)
+  }, [brush])
+
+  useEffect(() => {
+    if (mode !== 'paint') return
+    const onKey = (event: KeyboardEvent): void => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'z') return
+      const target = event.target as HTMLElement | null
+      if (target && target.closest('input, textarea, select, [contenteditable="true"], .cm-editor')) return
+      if (!paintHistory.current.length) return
+      event.preventDefault()
+      event.stopPropagation()
+      undoPaint()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [mode])
+
+  const undoPaint = (): void => {
+    const previous = paintHistory.current.pop()
+    if (previous) callbacks.current.onPaintChange(previous)
+  }
+
+  const clearPaint = (): void => {
+    if (!props.paint.length) return
+    paintHistory.current = [...paintHistory.current.slice(-49), props.paint]
+    props.onPaintChange([])
+  }
 
   useEffect(() => {
     if (props.objects) viewer.current?.showObjects(props.objects)
@@ -266,6 +320,7 @@ export function Viewer(props: Props) {
       { kind: 'item', label: 'Measure', icon: '📏', disabled: mode === 'measure', onSelect: () => changeMode('measure') },
       { kind: 'item', label: 'Pins for the AI', icon: '📍', disabled: mode === 'pin', onSelect: () => changeMode('pin') },
       { kind: 'item', label: 'Draw for the AI', icon: '✎', onSelect: () => changeMode('draw') },
+      { kind: 'item', label: 'Paint colours', icon: '🖌', disabled: mode === 'paint', onSelect: () => changeMode('paint') },
       { kind: 'item', label: 'Just look around', icon: '⟲', disabled: mode === 'orbit', onSelect: () => changeMode('orbit') }
     ]
     const viewTools: MenuEntry[] = [
@@ -508,6 +563,57 @@ export function Viewer(props: Props) {
           📷 To chat
         </button>
       </div>
+      {mode === 'paint' && (
+        <div className="viewer-edit paint-bar">
+          <div className="paint-swatches">
+            {FILAMENT_COLORS.map((color) => (
+              <button
+                key={color.hex}
+                title={color.name}
+                className={`ctx-swatch${brush.color === color.hex ? ' active' : ''}`}
+                style={{ background: color.hex }}
+                onClick={() => setBrush({ ...brush, color: color.hex })}
+              />
+            ))}
+            <input
+              type="color"
+              title="Any colour"
+              value={brush.color && /^#[0-9a-f]{6}$/i.test(brush.color) ? brush.color : '#ff8800'}
+              onChange={(event) => setBrush({ ...brush, color: event.target.value })}
+            />
+            <button className={brush.color === null ? 'active' : ''} title="Remove painted colour" onClick={() => setBrush({ ...brush, color: null })}>
+              Eraser
+            </button>
+          </div>
+          <span className="divider" />
+          <button className={brush.tool === 'brush' ? 'active' : ''} onClick={() => setBrush({ ...brush, tool: 'brush' })}>
+            Brush
+          </button>
+          <button className={brush.tool === 'fill' ? 'active' : ''} onClick={() => setBrush({ ...brush, tool: 'fill' })}>
+            Smart fill
+          </button>
+          {brush.tool === 'brush' ? (
+            <label title="Brush size in mm">
+              Size
+              <input type="range" min={0.2} max={20} step={0.2} value={brush.radius} onChange={(event) => setBrush({ ...brush, radius: Number(event.target.value) })} />
+              {brush.radius.toFixed(1)} mm
+            </label>
+          ) : (
+            <label title="Stops spreading at edges sharper than this">
+              Edge angle
+              <input type="range" min={5} max={90} step={1} value={brush.angle} onChange={(event) => setBrush({ ...brush, angle: Number(event.target.value) })} />
+              {brush.angle}°
+            </label>
+          )}
+          <span className="divider" />
+          <button onClick={undoPaint} disabled={!paintHistory.current.length}>
+            Undo
+          </button>
+          <button onClick={clearPaint} disabled={!props.paint.length}>
+            Clear paint
+          </button>
+        </div>
+      )}
       {selected && EDIT_HINTS[selected.kind] && (
         <div className="viewer-edit">
           <span>{EDIT_HINTS[selected.kind]}</span>
@@ -609,6 +715,7 @@ export function Viewer(props: Props) {
       {measure && <div className="viewer-measure">{measure}</div>}
       {mode === 'pin' && <div className="viewer-measure">Click the model to drop a pin. Add notes to pins in the chat box.</div>}
       {mode === 'draw' && <div className="viewer-measure">Draw on the view, then press "📷 To chat"</div>}
+      {mode === 'paint' && <div className="viewer-measure">{model ? PAINT_HINTS[brush.tool] : 'Render the model first, then paint it'}</div>}
       {stats && (
         <div className="viewer-stats">
           <div>

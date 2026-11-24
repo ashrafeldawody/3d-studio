@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AiProvider, ChatAttachments, ClaudeEffort, ChatMessage, CliAgent, OpenRouterModel, Settings } from '@shared/types'
+import type { AiProvider, ChatAttachments, ChatImage, ClaudeEffort, ChatMessage, CliAgent, OpenRouterModel, Settings } from '@shared/types'
+import { imageFileName, outlineRequest, stripOutlineRequests } from '@shared/chat'
 import { formatFileSize, readChatFiles } from '../lib/chatFiles'
 import { AiActivityState, AiStatusCard } from './AiActivity'
 
@@ -63,6 +64,44 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
 
   const [dropping, setDropping] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
+  const [tracing, setTracing] = useState<string | null>(null)
+  const [traceStatus, setTraceStatus] = useState('')
+  const attachmentsRef = useRef(attachments)
+  attachmentsRef.current = attachments
+
+  useEffect(
+    () =>
+      window.studio.outline.onProgress((progress) =>
+        setTraceStatus(progress.phase === 'download' ? `Getting the cut-out model ${progress.percent}%` : 'Cutting out…')
+      ),
+    []
+  )
+
+  const replaceImage = (image: ChatImage, replacement: ChatImage): void => {
+    const current = attachmentsRef.current
+    onAttachmentsChange({ ...current, images: current.images.map((item) => (item === image ? replacement : item)) })
+  }
+
+  const cutOut = async (image: ChatImage): Promise<void> => {
+    setTracing(image.thumbnail)
+    setTraceStatus('Cutting out…')
+    setFileError(null)
+    try {
+      const result = await window.studio.outline.trace({ dataUrl: image.dataUrl, fileName: imageFileName(image.name) })
+      replaceImage(image, { ...image, artwork: result.artwork, outline: result.preview })
+    } catch (error) {
+      setFileError(`Could not cut the shape out of the photo: ${(error as Error).message}`)
+    } finally {
+      setTracing(null)
+    }
+  }
+
+  const keepPhoto = (image: ChatImage): void => {
+    const { artwork, outline, ...plain } = image
+    void artwork
+    void outline
+    replaceImage(image, plain)
+  }
 
   const addFiles = async (files: File[]): Promise<void> => {
     if (!files.length) return
@@ -226,17 +265,32 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
         {fileError && <div className="error-text">{fileError}</div>}
         {hasAttachments && (
           <div className="composer-attachments">
-            {attachments.images.map((image, index) => (
-              <div key={index} className="attachment-image" title={image.name}>
-                <img src={image.thumbnail} alt={image.name} />
-                <button
-                  title="Remove"
-                  onClick={() => onAttachmentsChange({ ...attachments, images: attachments.images.filter((_, i) => i !== index) })}
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
+            {attachments.images.map((image, index) => {
+              const cutOutDone = Boolean(image.artwork?.traced)
+              const isPhoto = !image.artwork || cutOutDone
+              const working = tracing === image.thumbnail
+              return (
+                <div key={index} className={`attachment-image${cutOutDone ? ' outlined' : ''}`} title={image.name}>
+                  <img src={image.outline ?? image.thumbnail} alt={image.name} />
+                  {isPhoto && (
+                    <button
+                      className={`outline-toggle${cutOutDone ? ' active' : ''}`}
+                      disabled={tracing !== null}
+                      title={cutOutDone ? 'Send the photo as it is instead of the cut-out shape' : 'Cut the subject out of the photo as a flat shape for the model'}
+                      onClick={() => (cutOutDone ? keepPhoto(image) : cutOut(image))}
+                    >
+                      {working ? traceStatus : cutOutDone ? '✂ Cut-out ✓' : '✂ Cut-out'}
+                    </button>
+                  )}
+                  <button
+                    title="Remove"
+                    onClick={() => onAttachmentsChange({ ...attachments, images: attachments.images.filter((_, i) => i !== index) })}
+                  >
+                    ✕
+                  </button>
+                </div>
+              )
+            })}
             {attachedFiles.map((item, index) => (
               <div key={`${item.name}-${index}`} className="attachment-file" title={item.path ?? item.name}>
                 <span className="attachment-file-icon">📄</span>
@@ -321,9 +375,11 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
 
 const OPTION_PATTERN = /\[\[option:\s*([^\]]+?)\s*\]\]/gi
 
-function splitOptions(text: string): { text: string; options: string[] } {
-  const options = [...text.matchAll(OPTION_PATTERN)].map((match) => match[1])
-  return { text: text.replace(OPTION_PATTERN, '').replace(/\n{3,}/g, '\n\n').trim(), options }
+function splitOptions(raw: string): { text: string; options: string[] } {
+  const options = [...raw.matchAll(OPTION_PATTERN)].map((match) => match[1])
+  const text = stripOutlineRequests(raw.replace(OPTION_PATTERN, '')).replace(/\n{3,}/g, '\n\n').trim()
+  const requested = outlineRequest(raw)
+  return { text: text || (requested ? `Cutting the shape out of image ${requested}…` : ''), options }
 }
 
 const MODEL_SETTING: Record<CliAgent, 'codexModel' | 'grokModel' | 'agyModel'> = {

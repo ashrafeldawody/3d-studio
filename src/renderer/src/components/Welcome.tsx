@@ -130,7 +130,7 @@ export function Welcome({ recent, onStart, onCreateEmpty, onOpen, onImport, onOp
         </div>
         <div className="welcome-secondary">
           <button onClick={onImport} title="Or drag a file anywhere onto this window">
-            Open a file (STL / 3MF / SVG / SCAD)
+            Open a file (STL / 3MF / SVG / SCAD / photo)
           </button>
           <button onClick={onOpen}>Open a project</button>
           <button onClick={onSettings}>Settings</button>

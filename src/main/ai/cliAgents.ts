@@ -205,7 +205,8 @@ export function runCliAgent(
       renderHint,
       describeOperations(context.ops),
       `Current part: ${context.part || '(none)'}.`
-    ].join('\n')
+    ].join('\n'),
+    context.dir
   )
   const adapter = ADAPTERS[agent]
   const { args, stdin } = adapter.invocation({ settings, dir: context.dir, prompt, instructions, sessionId, images })

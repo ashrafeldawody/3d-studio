@@ -63,7 +63,7 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
               <input type="number" min={10} value={draft.bedZ} onChange={(event) => setSize('bedZ', event.target.value)} />
             </label>
           </div>
-          <p className="hint">The preview draws this build volume and warns when a model does not fit. The AI designs for it too.</p>
+          <p className="hint">The default plate for new projects. Each project can use a different plate: change it in the Project panel on the left.</p>
         </section>
         <section>
           <h3>OpenSCAD</h3>

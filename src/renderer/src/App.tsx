@@ -18,7 +18,8 @@ import {
   sceneObjects
 } from '@shared/scad'
 import { plateFitProblem } from '@shared/printers'
-import type { ChatAttachments, ChatMessage, ColorPart, RenderedObject, SlicerApp, Vector3, HistoryEntry, MenuCommand, MeshStats, Operation, ProjectState, RenderMessage, Settings } from '@shared/types'
+import { PaintRule, PaintedTriangle, paintColors } from '@shared/paint'
+import type { ChatAttachments, ChatMessage, ColorPart, RenderedObject, SlicerApp, Vector3, HistoryEntry, MenuCommand, MeshStats, Operation, PlateSize, ProjectState, RenderMessage, Settings } from '@shared/types'
 import { SLICER_APP_LABEL } from '@shared/types'
 import { useAiActivity } from './components/AiActivity'
 import { ChatPanel } from './components/ChatPanel'
@@ -29,7 +30,7 @@ import { ParamsPanel } from './components/ParamsPanel'
 import { prepareImage } from './lib/images'
 import { SettingsDialog } from './components/SettingsDialog'
 import { SlicerDialog } from './components/SlicerDialog'
-import { ObjectPanel } from './components/ObjectPanel'
+import { ProjectPanel } from './components/ProjectPanel'
 import { PartAction, Viewer } from './components/Viewer'
 import { ShapeKind } from './lib/shapes'
 import { Welcome } from './components/Welcome'
@@ -37,7 +38,7 @@ import type { ModelViewer, ViewerMode } from './lib/viewer'
 import { useFileDrop } from './lib/fileDrop'
 import { convertSvg } from './lib/svgArtwork'
 
-type LeftTab = 'parts' | 'params' | 'code' | 'ops' | 'history'
+type LeftTab = 'project' | 'params' | 'code' | 'ops' | 'history'
 
 const EMPTY_ATTACHMENTS: ChatAttachments = { images: [], pins: [] }
 
@@ -63,26 +64,26 @@ export function App() {
   const [rendering, setRendering] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState<LeftTab>('parts')
+  const [tab, setTab] = useState<LeftTab>('project')
   const [selectedOpId, setSelectedOpId] = useState<string | null>(null)
   const [attachments, setAttachments] = useState<ChatAttachments>(EMPTY_ATTACHMENTS)
   const [showSettings, setShowSettings] = useState(false)
   const [slicerApp, setSlicerApp] = useState<SlicerApp | null>(null)
   const [exportMenu, setExportMenu] = useState(false)
-  const [selection, setSelection] = useState<number | null>(null)
-  const [focus, setFocus] = useState<{ index: number; token: number } | null>(null)
-  const [liveBounds, setLiveBounds] = useState<{ min: Vector3; max: Vector3 } | null>(null)
+  const [plate, setPlate] = useState<PlateSize | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
   const [moveMode, setMoveMode] = useState(false)
   const [objects, setObjects] = useState<RenderedObject[] | null>(null)
   const [objectsError, setObjectsError] = useState<string | null>(null)
+  const [paint, setPaint] = useState<PaintedTriangle[]>([])
+  const [paintRules, setPaintRules] = useState<PaintRule[]>([])
   const objectsToken = useRef(0)
   const movedCode = useRef<string | null>(null)
   const activity = useAiActivity(messages, busy)
   const viewer = useRef<ModelViewer | null>(null)
   const renderToken = useRef(0)
-  const latest = useRef({ code, ops, part })
-  latest.current = { code, ops, part }
+  const latest = useRef({ code, ops, part, plate })
+  latest.current = { code, ops, part, plate }
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'info') => {
     const id = Date.now() + Math.random()
@@ -110,6 +111,7 @@ export function App() {
     setErrors(result.errors)
     setWarnings(result.warnings)
     if (result.ok && result.stl) {
+      setPaintRules(await window.studio.project.paintRules())
       setModel(result.parts ?? [{ color: '', stl: result.stl }])
       setStats(result.stats ?? null)
       setRenderInfo(`Rendered in ${(result.durationMs / 1000).toFixed(1)} s`)
@@ -131,6 +133,9 @@ export function App() {
       setSavedCode(opened.code)
       setOps(opened.ops)
       setPart(opened.part)
+      setPlate(opened.plate)
+      setPaint(opened.paint ?? [])
+      setPaintRules(await window.studio.project.paintRules())
       setHistory(opened.history)
       setSelectedOpId(null)
       setAttachments(EMPTY_ATTACHMENTS)
@@ -232,41 +237,6 @@ export function App() {
   const objectLabel = (index: number): string => objects?.find((object) => object.index === index)?.label ?? partLabelsLabel(code, index)
 
   useEffect(() => {
-    if (selection === null) {
-      setLiveBounds(null)
-      return
-    }
-    const box = viewer.current?.objectBounds(selection)
-    if (!box) {
-      setLiveBounds(null)
-      return
-    }
-    setLiveBounds({
-      min: [box.min.x, box.min.y, box.min.z],
-      max: [box.max.x, box.max.y, box.max.z]
-    })
-  }, [selection, objects, model])
-
-  const placeSelection = (kind: 'center' | 'fit'): void => {
-    if (selection === null || !liveBounds || !settings) return
-    const anchor = boundsCenter(liveBounds, 'base')
-    if (!anchor) return
-    const size = liveBounds.max.map((value, axis) => value - liveBounds.min[axis])
-    let next = latest.current.code
-    if (kind === 'fit') {
-      if (size.some((value) => value < 0.05)) return
-      const factor = Math.min((settings.bedX - 4) / size[0], (settings.bedY - 4) / size[1], Math.max(settings.bedZ - 1, 1) / size[2])
-      if (!Number.isFinite(factor) || factor <= 0) return
-      next = scaleStatement(next, selection, [factor, factor, factor], anchor)
-    }
-    const dx = settings.bedX / 2 - anchor[0]
-    const dy = settings.bedY / 2 - anchor[1]
-    const dz = -liveBounds.min[2]
-    next = moveStatement(next, selection, [dx, dy, dz])
-    editObjects(next, kind === 'fit' ? `Fitted ${objectLabel(selection)} on the plate` : `Centered ${objectLabel(selection)}`, true)
-  }
-
-  useEffect(() => {
     const drawable = sceneObjects(code).length > 0 || ops.some((operation) => operation.enabled && operation.kind === 'addBox')
     if (drawable) return
     setModel(null)
@@ -285,9 +255,9 @@ export function App() {
 
   useEffect(() => {
     if (!project) return
-    const timer = setTimeout(() => window.studio.project.saveMeta({ ops, part }), 400)
+    const timer = setTimeout(() => window.studio.project.saveMeta({ ops, part, plate }), 400)
     return () => clearTimeout(timer)
-  }, [ops, part, project])
+  }, [ops, part, plate, project])
 
   useEffect(() => {
     return window.studio.project.onCodeChanged((nextCode) => {
@@ -302,18 +272,24 @@ export function App() {
       if (event.type === 'message') setMessages((current) => [...current, event.message])
       if (event.type === 'busy') {
         setBusy(event.busy)
-        if (!event.busy) window.studio.project.history().then(setHistory).catch(() => undefined)
+        if (!event.busy) {
+          window.studio.project.history().then(setHistory).catch(() => undefined)
+          window.studio.project.paintRules().then(setPaintRules).catch(() => undefined)
+        }
       }
     })
   }, [])
 
   useEffect(() => {
-    return window.studio.capture.onRequest((request) => {
+    return window.studio.capture.onRequest(async (request) => {
       const instance = viewer.current
       if (!instance) {
         window.studio.capture.respond(request.id, null)
         return
       }
+      const rules = await window.studio.project.paintRules()
+      setPaintRules(rules)
+      instance.setPaintRules(rules)
       if (request.parts) {
         setModel(request.parts)
         instance.showModel(request.parts, true)
@@ -326,7 +302,13 @@ export function App() {
     async (label?: string, nextCode?: string, nextOps?: Operation[]) => {
       if (!project) return
       const codeToSave = nextCode ?? latest.current.code
-      const entries = await window.studio.project.save({ code: codeToSave, ops: nextOps ?? latest.current.ops, part: latest.current.part, label })
+      const entries = await window.studio.project.save({
+        code: codeToSave,
+        ops: nextOps ?? latest.current.ops,
+        part: latest.current.part,
+        plate: latest.current.plate,
+        label
+      })
       setSavedCode(codeToSave)
       setHistory(entries)
     },
@@ -368,6 +350,7 @@ export function App() {
         setSavedCode(imported.code)
         setHistory(imported.history)
         setProject(imported)
+        setPaint(imported.paint ?? [])
         toast('Model added')
       } else {
         await openProject(imported)
@@ -459,7 +442,7 @@ export function App() {
 
   const startFromPrompt = async (name: string, prompt: string, startAttachments: ChatAttachments): Promise<void> => {
     try {
-      const opened = await window.studio.project.quickCreate(name || 'New part')
+      const opened = await window.studio.project.quickCreate(name)
       await openProject(opened)
       await window.studio.ai.send({ prompt, ops: [], part: '', code: opened.code, attachments: startAttachments })
     } catch (error) {
@@ -467,18 +450,54 @@ export function App() {
     }
   }
 
-  const canLeaveProject = (): boolean =>
-    !project || code === savedCode || window.confirm('You have unsaved changes in the code. Leave this project without saving?')
+  const canLeaveProject = (): Promise<boolean> => (project ? window.studio.project.canLeave(latest.current.code) : Promise.resolve(true))
 
-  const closeProject = async (): Promise<void> => {
-    await window.studio.project.close()
+  const showWelcome = useCallback(async () => {
     setProject(null)
     setModel(null)
     setSettings(await window.studio.settings.get())
+  }, [])
+
+  const closeProject = async (): Promise<void> => {
+    await window.studio.project.close()
+    await showWelcome()
   }
 
+  useEffect(
+    () =>
+      window.studio.project.onReplaced((state) => {
+        if (!state) {
+          showWelcome()
+          return
+        }
+        setProject(state)
+        setHistory(state.history)
+      }),
+    [showWelcome]
+  )
+
+  const saveAs = async (): Promise<void> => {
+    if (!project) return
+    if (busy) {
+      toast('Wait for the AI to finish before saving the project somewhere.')
+      return
+    }
+    try {
+      await save()
+      const saved = await window.studio.project.saveAs()
+      if (!saved) return
+      setProject(saved)
+      setHistory(saved.history)
+      toast(`Saved to ${saved.dir}`)
+    } catch (error) {
+      toast((error as Error).message, 'error')
+    }
+  }
+
+  const saveExplicit = (): Promise<void> => (project?.draft ? saveAs() : save())
+
   const guardedOpen = async (load: () => Promise<ProjectState | null>): Promise<void> => {
-    if (!canLeaveProject()) return
+    if (!(await canLeaveProject())) return
     try {
       await openProject(await load())
     } catch (error) {
@@ -496,10 +515,15 @@ export function App() {
     if (command.type === 'settings') setShowSettings(true)
     if (command.type === 'uiMode') updateSettings({ uiMode: command.mode })
     if (!project) return
-    if (command.type === 'save') save()
+    if (command.type === 'save') saveExplicit()
+    if (command.type === 'saveAs') saveAs()
     if (command.type === 'export') exportMesh(command.format)
     if (command.type === 'slicer') setSlicerApp(command.app)
-    if (command.type === 'closeProject' && canLeaveProject()) closeProject()
+    if (command.type === 'closeProject') {
+      canLeaveProject().then((leave) => {
+        if (leave) closeProject()
+      })
+    }
     if (command.type === 'undo') undo()
     if (command.type === 'render') render()
     if (command.type === 'view') viewer.current?.setView(command.view)
@@ -516,7 +540,7 @@ export function App() {
     <div className="drop-overlay">
       <div>
         <strong>Drop to open</strong>
-        <span>STL, 3MF, SVG or OpenSCAD file, or a project folder</span>
+        <span>STL, 3MF, SVG, OpenSCAD or photo file, or a project folder</span>
       </div>
     </div>
   )
@@ -551,8 +575,17 @@ export function App() {
   const dirty = code !== savedCode
   const simple = settings.uiMode === 'simple'
   const hasParameters = findParameters(code).some((parameter) => parameter.name !== 'part')
-  const partLabels = sceneObjects(code)
   const showLeft = true
+  const defaultPlate: PlateSize = { x: settings.bedX, y: settings.bedY, z: settings.bedZ, printer: settings.printerName }
+  const effectivePlate = plate ?? defaultPlate
+  const bed: [number, number, number] = [effectivePlate.x, effectivePlate.y, effectivePlate.z]
+  const fitProblem = stats ? plateFitProblem(stats.size, bed) : null
+  const modelColors = [...new Set([...(model ?? []).map((item) => item.color), ...paintColors(paint), ...paintRules.map((rule) => rule.color)].filter(Boolean))]
+
+  const changePaint = (next: PaintedTriangle[]): void => {
+    setPaint(next)
+    window.studio.project.savePaint(next).catch((error: Error) => toast(error.message, 'error'))
+  }
 
   const exportMenuElement = (
     <div className="menu">
@@ -579,62 +612,17 @@ export function App() {
     </div>
   )
 
-  const partsEditor = (
-    <ObjectPanel
-      parts={partLabels}
-      selected={selection}
-      bounds={liveBounds}
-      bed={[settings.bedX, settings.bedY, settings.bedZ]}
-      pending={!objects}
-      error={objectsError}
-      onSelect={(index) => {
-        setSelection(index)
-        setFocus({ index, token: Date.now() })
-      }}
-      onMove={(delta) => selection !== null && editObjects(moveStatement(latest.current.code, selection, delta), `Moved ${objectLabel(selection)}`, true)}
-      onRotate={(axis, degrees) => {
-        const center = boundsCenter(liveBounds, 'center')
-        if (selection === null || !center || !liveBounds) return
-        const dominant = axis.findIndex((value) => Math.abs(value) > 0.9)
-        let shift: Vector3 = [0, 0, 0]
-        if (dominant >= 0) {
-          const lowest = viewer.current?.lowestAfterRotation(selection, 'xyz'[dominant] as 'x' | 'y' | 'z', degrees)
-          if (lowest !== null && lowest !== undefined) shift = [0, 0, Math.round((liveBounds.min[2] - lowest) * 1000) / 1000]
-        }
-        editObjects(rotateStatement(latest.current.code, selection, axis, degrees, center, shift), `Rotated ${objectLabel(selection)}`, true)
-      }}
-      onScale={(factor, anchor) => {
-        const center = boundsCenter(liveBounds, anchor)
-        if (selection === null || !center) return
-        editObjects(scaleStatement(latest.current.code, selection, factor, center), `Resized ${objectLabel(selection)}`, true)
-      }}
-      onDrop={() => {
-        if (selection === null || !liveBounds || Math.abs(liveBounds.min[2]) < 0.001) return
-        editObjects(moveStatement(latest.current.code, selection, [0, 0, -liveBounds.min[2]]), `Dropped ${objectLabel(selection)} onto the plate`, true)
-      }}
-      onCenter={() => placeSelection('center')}
-      onFit={() => placeSelection('fit')}
-      onDuplicate={() => {
-        if (selection === null || !liveBounds) return
-        const width = liveBounds.max[0] - liveBounds.min[0]
-        editObjects(duplicateStatement(latest.current.code, selection, [Math.round(width + 5), 0, 0]), `Duplicated ${objectLabel(selection)}`, false)
-      }}
-      onDelete={() => {
-        if (selection === null) return
-        const index = selection
-        setSelection(null)
-        viewer.current?.selectObject(null)
-        editObjects(removeStatement(latest.current.code, index), `Deleted ${objectLabel(index)}`, false)
-      }}
-      onMirror={(axis) => {
-        if (selection === null) return
-        const center = boundsCenter(liveBounds, 'center')
-        if (!center) return
-        const normal: Vector3 = [0, 0, 0]
-        normal['xyz'.indexOf(axis)] = 1
-        editObjects(prefixStatement(latest.current.code, selection, aroundPoint(center, `mirror([${normal.join(', ')}])`)), `Mirrored ${objectLabel(selection)}`, false)
-      }}
-      onAddShape={(shape) => editObjects(appendStatement(latest.current.code, shapeCode(shape, [settings.bedX / 2, settings.bedY / 2, 0])), `Added a ${shape}`, false)}
+  const projectPanel = (
+    <ProjectPanel
+      plate={effectivePlate}
+      isDefault={effectivePlate.x === defaultPlate.x && effectivePlate.y === defaultPlate.y && effectivePlate.z === defaultPlate.z}
+      onPlateChange={setPlate}
+      onMakeDefault={() => updateSettings({ bedX: effectivePlate.x, bedY: effectivePlate.y, bedZ: effectivePlate.z, printerName: effectivePlate.printer })}
+      stats={stats}
+      rendering={rendering}
+      fitProblem={fitProblem}
+      colors={modelColors}
+      onRecolor={(from, to) => runPartAction({ type: 'recolor', from, to })}
     />
   )
 
@@ -642,27 +630,27 @@ export function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">3D Studio</div>
-        <div className="project-name" title={project.dir} onClick={() => window.studio.project.reveal()}>
-          {project.name}
-          {dirty && !simple ? ' •' : ''}
-        </div>
-        <button
-          onClick={() => canLeaveProject() && closeProject()}
+        <div
+          className="project-name"
+          title={project.draft ? 'This is a draft. It is not saved anywhere yet. Click to save it.' : project.dir}
+          onClick={() => (project.draft ? saveAs() : window.studio.project.reveal())}
         >
-          {simple ? 'Home' : 'Projects'}
-        </button>
+          {project.name}
+          {project.draft ? <span className="draft-badge">Draft</span> : dirty && !simple ? ' •' : ''}
+        </div>
+        <button onClick={async () => (await canLeaveProject()) && closeProject()}>{simple ? 'Home' : 'Projects'}</button>
         <button onClick={undo} disabled={busy} title="Go back to how it was before the last change (Ctrl+Z)">
           ↶ Undo
         </button>
-        {simple ? (
-          <button onClick={importModels}>Add a file</button>
+        <button onClick={importModels}>{simple ? 'Add a file' : 'Import STL/3MF'}</button>
+        {project.draft ? (
+          <button onClick={saveAs}>Save project...</button>
         ) : (
-          <>
-            <button onClick={importModels}>Import STL/3MF</button>
+          !simple && (
             <button onClick={() => save()} disabled={!dirty}>
               Save
             </button>
-          </>
+          )
         )}
         <span className="spacer" />
         {parts.length > 1 && (
@@ -698,9 +686,9 @@ export function App() {
           <section className="left-pane">
             {simple ? (
               <>
-                <div className="pane-title">Parts</div>
+                <div className="pane-title">Project</div>
                 <div className="tab-body scroll">
-                  {partsEditor}
+                  {projectPanel}
                   {hasParameters && (
                     <>
                       <div className="pane-title">Sizes</div>
@@ -712,8 +700,8 @@ export function App() {
             ) : (
               <>
                 <div className="tabs">
-                  <button className={tab === 'parts' ? 'active' : ''} onClick={() => setTab('parts')}>
-                    Parts
+                  <button className={tab === 'project' ? 'active' : ''} onClick={() => setTab('project')}>
+                    Project
                   </button>
                   <button className={tab === 'params' ? 'active' : ''} onClick={() => setTab('params')}>
                     Parameters
@@ -729,9 +717,9 @@ export function App() {
                   </button>
                 </div>
                 <div className="tab-body" style={{ display: tab === 'code' ? 'flex' : 'none' }}>
-                  <CodeEditor value={code} onChange={setCode} onSave={() => save()} onRender={render} errors={errors} warnings={warnings} />
+                  <CodeEditor value={code} onChange={setCode} onSave={() => saveExplicit()} onRender={render} errors={errors} warnings={warnings} />
                 </div>
-                {tab === 'parts' && <div className="tab-body scroll">{partsEditor}</div>}
+                {tab === 'project' && <div className="tab-body scroll">{projectPanel}</div>}
                 {tab === 'params' && (
                   <div className="tab-body scroll">
                     <ParamsPanel code={code} onChange={setCode} />
@@ -742,7 +730,7 @@ export function App() {
                     <OpsPanel
                       ops={ops}
                       stats={stats}
-                      bed={[settings.bedX, settings.bedY]}
+                      bed={[bed[0], bed[1]]}
                       selectedId={selectedOpId}
                       onSelect={setSelectedOpId}
                       onChange={setOps}
@@ -782,8 +770,8 @@ export function App() {
             pins={attachments.pins}
             stats={simple ? null : stats}
             rendering={rendering}
-            bed={[settings.bedX, settings.bedY, settings.bedZ]}
-            fitProblem={stats ? plateFitProblem(stats.size, [settings.bedX, settings.bedY, settings.bedZ]) : null}
+            bed={bed}
+            fitProblem={fitProblem}
             simple={simple}
             busy={busy}
             activity={activity}
@@ -793,15 +781,16 @@ export function App() {
             objects={objects}
             objectsError={objectsError}
             onModeChange={(mode: ViewerMode) => setMoveMode(mode === 'move')}
+            paint={paint}
+            paintRules={paintRules}
+            onPaintChange={changePaint}
             onObjectMove={(index, delta) => editObjects(moveStatement(latest.current.code, index, delta), `Moved ${objectLabel(index)}`, true)}
             onObjectRotate={(index, axis, degrees, center) => editObjects(rotateStatement(latest.current.code, index, axis, degrees, center), `Rotated ${objectLabel(index)}`, true)}
             onObjectScale={(index, factor, center) => editObjects(scaleStatement(latest.current.code, index, factor, center), `Scaled ${objectLabel(index)}`, true)}
             onObjectDelete={(index) => editObjects(removeStatement(latest.current.code, index), `Deleted ${objectLabel(index)}`, false)}
             onPartAction={runPartAction}
             onObjectDuplicate={(index, offset) => editObjects(duplicateStatement(latest.current.code, index, offset), `Duplicated ${objectLabel(index)}`, false)}
-            focus={focus}
-            onAddShape={(shape) => editObjects(appendStatement(latest.current.code, shapeCode(shape, [settings.bedX / 2, settings.bedY / 2, 0])), `Added a ${shape}`, false)}
-            onSelection={setSelection}
+            onAddShape={(shape) => editObjects(appendStatement(latest.current.code, shapeCode(shape, [bed[0] / 2, bed[1] / 2, 0])), `Added a ${shape}`, false)}
             onPin={(hit) => {
               const id = attachments.pins.reduce((max, pin) => Math.max(max, pin.id), 0) + 1
               setAttachments((current) => ({ ...current, pins: [...current.pins, { id, point: hit.point, normal: hit.normal, note: '' }] }))
@@ -850,12 +839,14 @@ export function App() {
           projectName={project.name}
           parts={parts}
           currentPart={part}
-          modelColors={[...new Set((model ?? []).map((item) => item.color).filter(Boolean))]}
+          modelColors={modelColors}
           saved={settings.slicerPreferences?.[slicerApp] ?? null}
           onSavePreferences={(preferences) => updateSettings({ slicerPreferences: { ...settings.slicerPreferences, [slicerApp]: preferences } })}
           onClose={() => setSlicerApp(null)}
-          onExport={async (choice) => {
-            const outputPath = await window.studio.slicer.chooseOutput(project.name)
+          onExport={async ({ openAfterSave, ...choice }) => {
+            const partNames = [...new Set(choice.objects.map((object) => object.part).filter(Boolean))]
+            const fileName = [project.name, ...partNames].join(' - ')
+            const outputPath = await window.studio.slicer.chooseOutput(fileName)
             if (!outputPath) throw new Error('Export cancelled')
             const summary = await window.studio.slicer.exportProject({
               request: { ...choice, app: slicerApp, outputPath, title: project.name },
@@ -863,7 +854,7 @@ export function App() {
               ops
             })
             toast(summary)
-            window.studio.slicer.open(outputPath)
+            if (openAfterSave) window.studio.slicer.open(outputPath)
           }}
         />
       )}
@@ -877,13 +868,6 @@ function partLabelsLabel(source: string, index: number): string {
   return sceneObjects(source).find((object) => object.index === index)?.label ?? 'part'
 }
 
-function boundsCenter(bounds: { min: Vector3; max: Vector3 } | null, anchor: 'center' | 'base' | 'min'): Vector3 | null {
-  if (!bounds) return null
-  const mid = (axis: number): number => (bounds.min[axis] + bounds.max[axis]) / 2
-  if (anchor === 'min') return [bounds.min[0], bounds.min[1], bounds.min[2]]
-  if (anchor === 'base') return [mid(0), mid(1), bounds.min[2]]
-  return [mid(0), mid(1), mid(2)]
-}
 
 function shapeCode(shape: ShapeKind, at: Vector3): string {
   const x = formatNumber(at[0])

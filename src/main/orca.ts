@@ -4,7 +4,7 @@ import { join } from 'path'
 import { strToU8, zipSync } from 'fflate'
 import type { SlicerApp, SlicerExportRequest, SlicerPresetList } from '@shared/types'
 import { SLICER_APP_LABEL } from '@shared/types'
-import { CONTENT_TYPES_XML, RELS_XML, Triangle, Vec3, escapeXml, meshXml } from './mesh'
+import { CONTENT_TYPES_XML, Painter, RELS_XML, Triangle, Vec3, escapeXml, meshXml, paintStatesFor } from './mesh'
 
 const META_KEYS = new Set(['name', 'inherits', 'from', 'instantiation', 'setting_id', 'type', 'description', 'renamed_from', 'is_custom_defined'])
 const SKIPPED_FILAMENT_KEYS = new Set(['compatible_printers', 'compatible_prints', 'compatible_printers_condition', 'compatible_prints_condition'])
@@ -237,7 +237,7 @@ export interface SlicerObjectMesh {
   parts: SlicerObjectPart[]
 }
 
-export function buildSlicerProject(request: SlicerExportRequest, meshes: SlicerObjectMesh[]): string {
+export function buildSlicerProject(request: SlicerExportRequest, meshes: SlicerObjectMesh[], painter: Painter | null = null): string {
   const presets = presetsFor(request.app)
   if (!presets.size) {
     throw new Error(`No presets for ${SLICER_APP_LABEL[request.app]} were found. Install it, open it once, then export again. STL and 3MF still open in any slicer.`)
@@ -285,7 +285,8 @@ export function buildSlicerProject(request: SlicerExportRequest, meshes: SlicerO
       const partId = nextId++
       const filament = filamentFor(part.color, object.mesh.filament)
       const partName = parts.length > 1 ? escapeXml(`${object.mesh.name} - filament ${filament}${part.color ? ` (${part.color})` : ''}`) : name
-      resources.push(`<object id="${partId}" type="model">${meshXml(part.triangles, object.offset)}</object>`)
+      const paintStates = paintStatesFor(part.triangles, part.color, painter, (color) => filamentFor(color, filament))
+      resources.push(`<object id="${partId}" type="model">${meshXml(part.triangles, object.offset, paintStates)}</object>`)
       components.push(`<component objectid="${partId}"/>`)
       partXml.push(
         [
