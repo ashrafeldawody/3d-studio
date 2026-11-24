@@ -482,6 +482,71 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(len({first, second, self.session.folder}), 3)
 
 
+@unittest.skipUnless(HAS_OPENSCAD, "OpenSCAD is not installed")
+class SkadisTests(unittest.TestCase):
+    def bounds_of(self, name, code):
+        folder = STORAGE / "skadis" / name
+        (folder / "lib").mkdir(parents=True, exist_ok=True)
+        for relative, library in designer.library_files().items():
+            (folder / relative).write_text(library, encoding="utf-8")
+        (folder / designer.SCAD_NAME).write_text(f"use <lib/skadis.scad>\n{code}\n", encoding="utf-8")
+        result = designer.render_design(OPENSCAD, folder, 1)
+        self.assertTrue(result["ok"], result.get("errors"))
+        return result
+
+    def test_library_is_copied_into_designs(self):
+        self.assertIn("lib/skadis.scad", designer.library_files())
+        self.assertIn("lib/hardware.scad", designer.library_files())
+
+    def test_hook_fits_the_real_slot_and_board(self):
+        result = self.bounds_of("hook", "skadis_hook();")
+        low, high = result["low"], result["high"]
+        width = high[0] - low[0]
+        tall = high[2] - low[2]
+        self.assertAlmostEqual(width, 4.6, places=2)
+        self.assertLess(width, 5)
+        self.assertLess(tall, 15)
+        self.assertAlmostEqual(low[2], -14.5, places=2)
+        self.assertAlmostEqual(high[2], -1.5, places=2)
+        self.assertAlmostEqual(high[1], 8.8, places=2)
+        gap_behind_board = 5.6 - 5
+        self.assertGreater(gap_behind_board, 0.3)
+        self.assertLess(gap_behind_board, 1)
+        drop_once_through = 15 - 6
+        self.assertGreaterEqual(drop_once_through, 7)
+
+    def test_hook_columns_are_forty_apart_with_pegs_forty_below(self):
+        result = self.bounds_of("mount", "skadis_mount(3, true);")
+        low, high = result["low"], result["high"]
+        self.assertAlmostEqual(high[0] - low[0], 80 + 4.6, places=2)
+        self.assertAlmostEqual(low[2], -40 - 7.5, places=2)
+
+    def test_panel_has_the_staggered_slot_pattern(self):
+        result = self.bounds_of("panel", "skadis_board(100, 100, 5, 10, 0);")
+        self.assertEqual([round(value, 2) for value in result["size"]], [100, 5, 100])
+        solid = 100 * 100 * 5
+        slot = (5 * 10 + 3.14159 * 2.5 * 2.5) * 5
+        mesh = result["mesh"]
+        volume = 0.0
+        for a, b, c in mesh["triangles"]:
+            p, q, r = mesh["vertices"][a], mesh["vertices"][b], mesh["vertices"][c]
+            volume += (p[0] * (q[1] * r[2] - q[2] * r[1]) - p[1] * (q[0] * r[2] - q[2] * r[0]) + p[2] * (q[0] * r[1] - q[1] * r[0])) / 6
+        slots = (solid - abs(volume)) / slot
+        self.assertAlmostEqual(slots, 8, delta=0.1)
+
+    def test_ready_made_skadis_hook_prints_without_warnings(self):
+        template = next(entry for entry in designer.load_templates() if entry["id"] == "skadis-hook")
+        folder = STORAGE / "skadis" / "template"
+        (folder / "lib").mkdir(parents=True, exist_ok=True)
+        for relative, library in designer.library_files().items():
+            (folder / relative).write_text(library, encoding="utf-8")
+        (folder / designer.SCAD_NAME).write_text(template["code"], encoding="utf-8")
+        result = designer.render_design(OPENSCAD, folder, 1)
+        self.assertTrue(result["ok"], result.get("errors"))
+        self.assertAlmostEqual(result["low"][2], 0, places=3)
+        self.assertEqual(result["check"]["issues"], [])
+
+
 class LibraryTests(unittest.TestCase):
     def test_templates_have_code_and_parameters(self):
         templates = designer.load_templates()

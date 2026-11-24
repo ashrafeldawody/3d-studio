@@ -29,7 +29,6 @@ import orca
 PLUGIN_TITLE = "AI Designer"
 PLUGIN_DIR = Path(__file__).resolve().parent
 SCAD_NAME = "model.scad"
-HARDWARE_PATH = "lib/hardware.scad"
 MAX_FIX_ROUNDS = 2
 MAX_SLICE_ROUNDS = 3
 OUTPUT_SETTLE_SECONDS = 4
@@ -90,6 +89,7 @@ Facts about the environment:
 - When preview.png exists in the folder it shows the latest successful render. Read it when the request is about shape and you need to see the current result. view-top.png, view-front.png and view-side.png exist too when the model came from the user's plate.
 - Meshes the user brought in live in assets/ and are used with import("assets/name.stl"). They keep their own coordinates, so check their size (given with each request) before cutting or extending them. You can change an imported mesh with difference(), union(), intersection(), hull(), scale() and so on. SVG files in assets/ work with linear_extrude(height) import("assets/name.svg").
 - lib/hardware.scad has ready-made, correctly sized cut-outs: put `use <lib/hardware.scad>` at the top, then subtract them with difference(). screw_hole(size, length, head = "none" | "socket" | "countersunk" | "button", fit = "clearance" | "thread"), nut_trap(size, depth, side_slot = 0), insert_hole(size) for heat-set inserts, magnet_pocket(diameter, height), bearing_seat(code). Sizes are strings from "M2" to "M8"; bearings are codes like "608". Each opens at z = 0 and points down into the part. Use these instead of guessing hole sizes.
+- IKEA SKÅDIS pegboard: the board is 5 mm thick with slots 5 mm wide and 15 mm tall. Slots are 40 mm apart along a row and along a column, and every other row is shifted 20 mm sideways (a 20 mm checkerboard). Boards are 36 x 56, 56 x 56 and 76 x 56 cm, plus a 56 x 37 cm freestanding one. IKEA's own accessories are hooks, a hook rack, clips, elastic cords, containers with and without lids, storage baskets, a shelf, a display shelf, a tool holder and connectors; anything like these, or a holder for a specific object, can be made. lib/skadis.scad holds the hooks that fit it: put use <lib/skadis.scad> at the top. skadis_back_plate(width, height, thickness = 3, hooks_below_top = 12) is a plate with the hooks already on it; skadis_mount(columns, lower_pegs = true) adds a row of hooks 40 mm apart with steadying pegs 40 mm below; skadis_hook() and skadis_peg() are single ones; skadis_board(width, height) is a printable panel and skadis_slots(grid_columns, grid_rows) cuts the slot pattern into your own shape. In the library the board's front face is the plane y = 0, the accessory is on the -y side, hooks point to +y, z is up as it hangs, and a hook's origin is the centre of its slot. Never invent hook sizes; hook columns must be 40 mm apart. Build the accessory as it hangs, then turn it for printing: on its side when its shape allows, with the hook column flush with the bed, which needs no supports and makes the strongest hooks; otherwise as it hangs or upside down, and tell the user to turn on supports for the small hooks on the back.
 - Colours work: wrap pieces in color("name"), color("#rrggbb") or color([r, g, b]). Each colour becomes its own filament in the slicer, so the user can print it in several colours. Colour whole solid pieces; if colours are nested, the outermost one wins.
 - For text or logos in a second colour, prefer a colour layer on top (for example 0.6 mm deep), so a single-filament printer can also print it with one filament change at that height.
 - Keep the design to a small number of colours, at most the number of filaments the printer has loaded.
@@ -137,6 +137,16 @@ def hardware_library():
         return (library_dir() / "hardware.scad").read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+def library_files():
+    found = {}
+    for path in sorted(library_dir().glob("*.scad")):
+        try:
+            found[f"lib/{path.name}"] = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+    return found
 
 
 def load_templates():
@@ -1853,17 +1863,15 @@ class Session:
         self.scad_path().write_text(code, encoding="utf-8")
 
     def ensure_library(self):
-        library = hardware_library()
-        if not library:
-            return
-        target = self.folder / HARDWARE_PATH
-        try:
-            if target.is_file() and target.read_text(encoding="utf-8") == library:
-                return
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(library, encoding="utf-8")
-        except OSError:
-            return
+        for relative, library in library_files().items():
+            target = self.folder / relative
+            try:
+                if target.is_file() and target.read_text(encoding="utf-8") == library:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(library, encoding="utf-8")
+            except OSError:
+                continue
 
     def current_version(self):
         return self.versions[self.cursor] if 0 <= self.cursor < len(self.versions) else None

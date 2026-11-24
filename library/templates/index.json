@@ -68,5 +68,33 @@
     "summary": "A sturdy corner bracket that screws to the wall and the shelf.",
     "file": "shelf-bracket.scad",
     "image": "shelf-bracket.png"
+  },
+  {
+    "id": "skadis-hook",
+    "title": "SKÅDIS hook",
+    "summary": "A strong hook for the IKEA SKÅDIS pegboard. Prints on its side with no supports.",
+    "file": "skadis-hook.scad",
+    "image": "skadis-hook.png"
+  },
+  {
+    "id": "skadis-shelf",
+    "title": "SKÅDIS shelf",
+    "summary": "A shelf for the SKÅDIS pegboard, or a tool holder when you add holes. Turn on supports for the hooks.",
+    "file": "skadis-shelf.scad",
+    "image": "skadis-shelf.png"
+  },
+  {
+    "id": "skadis-bin",
+    "title": "SKÅDIS bin",
+    "summary": "A container that hangs on the SKÅDIS pegboard. Turn on supports for the hooks.",
+    "file": "skadis-bin.scad",
+    "image": "skadis-bin.png"
+  },
+  {
+    "id": "skadis-board",
+    "title": "SKÅDIS panel",
+    "summary": "Your own piece of SKÅDIS pegboard in any size, with spacers to screw it to a wall.",
+    "file": "skadis-board.scad",
+    "image": "skadis-board.png"
   }
 ]

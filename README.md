@@ -9,7 +9,7 @@ An open source desktop app for creating and editing 3D-printable models, by hand
 - **Draw on the view** with a pen, attach **photos** (paste, drop or pick), and add notes to pins to explain anything more complex.
 - **The AI answers in plain language** and offers clickable next steps.
 - **Adjust sizes** with sliders for every named size in the design, with the right unit for lengths, angles and counts.
-- **Start from a ready-made design**: ten parametric starters (box with lid, wall hook, phone stand, name tag and more) open with sliders and need no AI.
+- **Start from a ready-made design**: fourteen parametric starters (box with lid, wall hook, phone stand, name tag, IKEA SKÅDIS hook, shelf, bin and panel, and more) open with sliders and need no AI.
 - **Print check**: every render says in plain words whether the part will print well (parts hanging in the air, too little touching the plate, walls too thin, floating pieces) and each warning has a "Fix with AI" button.
 - **Undo** any change with one click, and **Save for printing** straight to a slicer project.
 
@@ -26,6 +26,7 @@ Switch to **Expert** for the code editor, the operations stack with 3D handles, 
 - **Export** STL, 3MF, or a ready-to-slice **Snapmaker Orca / OrcaSlicer project** that uses the presets installed on your computer (printer, process, filaments with colours, objects per part, copies).
 - **History**: every save and every AI change is kept as a version you can restore.
 - **Hardware library**: every project gets `lib/hardware.scad` with correctly sized cut-outs for screws, nuts, heat-set inserts, magnets and bearings, and the AI is told to use them instead of guessing hole sizes.
+- **IKEA SKÅDIS pegboard**: every project also gets `lib/skadis.scad` with the real board measurements (5 mm board, 5 x 15 mm slots, 40 mm apart with every other row shifted 20 mm) and hooks that fit, so you can ask for any SKÅDIS accessory, or a holder for a specific object, and it hangs on the board.
 - **Fit-test piece**: one click asks for just the part that has to fit, so it prints in minutes before the whole thing.
 
 ## Requirements
@@ -88,6 +89,7 @@ my-part/
   model.scad          the model (edit by hand or with AI)
   assets/             imported meshes (STL), used with import("assets/name.stl")
   lib/hardware.scad   screw, nut, insert, magnet and bearing cut-outs
+  lib/skadis.scad     IKEA SKÅDIS pegboard hooks, plates and panels
   .studio/
     project.json      operations stack and selected part
     history/          saved versions
@@ -120,7 +122,7 @@ src/main        Electron main process: projects, OpenSCAD runner, mesh I/O, slic
 src/preload     safe bridge between the window and the main process
 src/renderer    React UI: code editor, three.js viewer, chat, operations, dialogs
 src/shared      types and the OpenSCAD source tools shared by both sides
-library         hardware.scad and the ready-made designs, shared with the OrcaSlicer panel
+library         hardware.scad, skadis.scad and the ready-made designs, shared with the OrcaSlicer panel
 orca-plugin     the AI Designer panel for OrcaSlicer, its host patch and tests
 tests           vitest tests for the pure code (npm test)
 ```
