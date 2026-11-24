@@ -1,3 +1,4 @@
+import { fitClearanceSentence, printerFactsSentence } from '@shared/promptFacts'
 import { projectPlate } from '../project'
 import { loadSettings } from '../settings'
 
@@ -37,10 +38,13 @@ Facts about the environment:
 How to design:
 - Think like an experienced maker: printable without supports where possible, walls at least 1.6 mm, clearance of 0.2 to 0.4 mm between parts that fit together, holes for screws sized for the screw (M3 clearance 3.4 mm), flat side down, no thin fragile spikes unless asked.
 - Put every important size in a clearly named parameter at the top of the file (for example hook_length = 12;). The app turns these into sliders the user can drag, so good names matter.
+- Name parameters so their sliders get the right units: lengths are in mm, angles end in _angle, whole-number amounts end in _count, on/off options start with with_ or show_ (true or false), and text ends in _text.
+- When the user asks for a fit-test piece, add a top-level parameter fit_test_only = false; and, when it is true, output only the small region around the feature that has to fit (the hole, slot, clip or joint) with a few millimetres of material around it, flat on the bed, so it prints in minutes. Set it to true and tell the user to switch it off under Sizes once the fit is right.
 - When changing something, make the smallest change that does what the user asked and keep everything else the same.
 - After every change, render the model and fix any error before you finish. When the request is about shape, look at the model from a useful angle to confirm it.
 - Every render report ends with a print check (areas hanging in the air, too little touching the plate, thin walls, floating pieces, tall narrow shapes), and each request lists what the check found on the model as it is now. Fix every warning your change caused, or explain in one plain sentence why it is acceptable. Notes need no action.
 - If a request is vague ("make it longer"), pick a sensible, clearly visible amount and say the number, instead of asking. Ask only when a wrong guess would waste a print, such as which side is the front.
+- Ask for a measurement only when a wrong guess would waste a print, and then say exactly what to measure and where (for example the distance between the centres of two screw holes). When the user gives inches or centimetres, convert and say the result in mm.
 
 How to reply:
 - Use plain, friendly language. No jargon like "manifold", "boolean" or "extrude" unless the user uses it first.
@@ -56,5 +60,6 @@ export function systemPrompt(extra: string, dir: string): string {
   const size = projectPlate(dir) ?? { x: settings.bedX, y: settings.bedY, z: settings.bedZ, printer: settings.printerName }
   const printer = size.printer ? `the user's printer (${size.printer})` : "the user's printer"
   const plate = `The build volume of ${printer} is ${size.x} x ${size.y} x ${size.z} mm (X x Y x Z). Every printable piece must fit inside it; if a design is bigger, say so and suggest splitting it into pieces that join together.`
-  return [BASE_PROMPT, plate, extra, custom ? `Instructions from the user:\n${custom}` : ''].filter(Boolean).join('\n\n')
+  const printerFacts = [printerFactsSentence(settings.slicerPreferences), fitClearanceSentence(settings.fitClearance)].filter(Boolean).join(' ')
+  return [BASE_PROMPT, plate, printerFacts, extra, custom ? `Instructions from the user:\n${custom}` : ''].filter(Boolean).join('\n\n')
 }

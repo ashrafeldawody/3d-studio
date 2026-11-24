@@ -3,6 +3,9 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import type { CliAgent, Settings } from '@shared/types'
+import { clampFitClearance } from '@shared/promptFacts'
+import { findDownloadedOpenscad } from './openscadFiles'
+import { programExists } from './programs'
 
 const OPENSCAD_CANDIDATES = [
   'C:\\Program Files\\OpenSCAD (Nightly)\\openscad.com',
@@ -15,7 +18,7 @@ const OPENSCAD_CANDIDATES = [
 ]
 
 export function detectOpenscad(): string {
-  return OPENSCAD_CANDIDATES.find((candidate) => existsSync(candidate)) ?? 'openscad'
+  return findDownloadedOpenscad(app.getPath('userData')) ?? OPENSCAD_CANDIDATES.find((candidate) => existsSync(candidate)) ?? 'openscad'
 }
 
 export function detectClaude(): string {
@@ -70,7 +73,8 @@ const DEFAULTS: Settings = {
   bedZ: 270,
   printerName: '',
   recentProjects: [],
-  slicerPreferences: {}
+  slicerPreferences: {},
+  fitClearance: 0
 }
 
 const settingsFile = (): string => join(app.getPath('userData'), 'settings.json')
@@ -93,7 +97,8 @@ export function loadSettings(): Settings {
       settings.openrouterApiKey = ''
     }
   }
-  if (!settings.openscadPath) settings.openscadPath = detectOpenscad()
+  if (!programExists(settings.openscadPath)) settings.openscadPath = detectOpenscad()
+  settings.fitClearance = clampFitClearance(settings.fitClearance)
   if (!settings.claudePath) settings.claudePath = detectClaude()
   if (!settings.codexPath) settings.codexPath = detectAgent('codex')
   if (!settings.grokPath) settings.grokPath = detectAgent('grok')
@@ -108,6 +113,8 @@ export function loadSettings(): Settings {
 
 export function saveSettings(update: Partial<Settings>): Settings {
   const settings: Settings = { ...loadSettings(), ...update }
+  if (!programExists(settings.openscadPath)) settings.openscadPath = detectOpenscad()
+  settings.fitClearance = clampFitClearance(settings.fitClearance)
   cached = settings
   const { openrouterApiKey, ...rest } = settings
   const toStore: Record<string, unknown> = { ...rest }

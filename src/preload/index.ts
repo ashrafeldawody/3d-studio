@@ -38,7 +38,15 @@ const api: StudioApi = {
     history: () => ipcRenderer.invoke('project:history'),
     restore: (id) => ipcRenderer.invoke('project:restore', id),
     reveal: () => ipcRenderer.invoke('project:reveal'),
-    onCodeChanged: (callback) => subscribe('project:codeChanged', callback)
+    onCodeChanged: (callback) => subscribe('project:codeChanged', callback),
+    onLiveCodeRequest: (callback) => subscribe('project:liveCodeRequest', callback),
+    liveCode: (id, code) => ipcRenderer.send('project:liveCode', { id, code })
+  },
+  openscad: {
+    canDownload: process.platform === 'win32',
+    status: () => ipcRenderer.invoke('openscad:status'),
+    download: () => ipcRenderer.invoke('openscad:download'),
+    onStatus: (callback) => subscribe('openscad:status', callback)
   },
   render: (payload) => ipcRenderer.invoke('render', payload),
   renderObjects: (payload) => ipcRenderer.invoke('render:objects', payload),
@@ -56,6 +64,7 @@ const api: StudioApi = {
     clear: () => ipcRenderer.invoke('ai:clear'),
     stop: () => ipcRenderer.invoke('ai:stop'),
     send: (payload) => ipcRenderer.invoke('ai:send', payload),
+    readiness: () => ipcRenderer.invoke('ai:readiness'),
     onEvent: (callback) => subscribe('ai:event', callback)
   },
   menu: {

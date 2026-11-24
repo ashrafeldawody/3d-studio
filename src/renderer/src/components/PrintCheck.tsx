@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { PrintCheck, PrintIssue, Vector3 } from '@shared/types'
+import { FIT_TEST_REQUEST } from '@shared/chat'
 
 interface Actions {
   onFix(issues: PrintIssue[]): void
@@ -53,11 +54,13 @@ function PrintIssueList({ issues, onFix, onShow }: Actions & { issues: PrintIssu
   )
 }
 
-export function PrintCheckSummary({ check, onFix, onShow }: Actions & { check: PrintCheck }) {
-  if (!check.issues.length) return <p className="print-check print-check-ok">✓ Looks printable</p>
+export function PrintCheckSummary({ check, onFix, onShow, onAsk }: Actions & { check: PrintCheck; onAsk(request: string): void }) {
   return (
     <div className="print-check">
-      <PrintIssueList issues={check.issues} onFix={onFix} onShow={onShow} />
+      {check.issues.length ? <PrintIssueList issues={check.issues} onFix={onFix} onShow={onShow} /> : <p className="print-check-ok">✓ Looks printable</p>}
+      <button className="fit-test-button" title="A small piece with only the part that has to fit, so you can check the fit in minutes" onClick={() => onAsk(FIT_TEST_REQUEST)}>
+        Make a fit-test piece
+      </button>
     </div>
   )
 }

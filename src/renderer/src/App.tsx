@@ -19,6 +19,9 @@ import {
 } from '@shared/scad'
 import { plateFitProblem } from '@shared/printers'
 import { printFixRequest } from '@shared/printability'
+import { withExtraImage } from '@shared/chat'
+import type { OpenscadStatus } from '@shared/openscad'
+import { OpenscadNotice } from './components/OpenscadNotice'
 import { PaintRule, PaintedTriangle, paintColors } from '@shared/paint'
 import type { ChatAttachments, ChatMessage, ColorPart, RenderedObject, SlicerApp, Vector3, HistoryEntry, MenuCommand, MeshStats, Operation, PlateSize, PrintCheck, PrintIssue, ProjectState, RenderMessage, Settings } from '@shared/types'
 import { SLICER_APP_LABEL } from '@shared/types'
@@ -43,6 +46,9 @@ import { convertSvg } from './lib/svgArtwork'
 type LeftTab = 'project' | 'params' | 'code' | 'ops' | 'history'
 
 const EMPTY_ATTACHMENTS: ChatAttachments = { images: [], pins: [] }
+
+const STALE_PREVIEW_LABEL = 'Showing the last version that worked'
+const STALE_EXPORT_REASON = 'Fix the model first; the picture shows an older version.'
 
 interface Toast {
   id: number
@@ -80,6 +86,11 @@ export function App() {
   const [objectsError, setObjectsError] = useState<string | null>(null)
   const [paint, setPaint] = useState<PaintedTriangle[]>([])
   const [paintRules, setPaintRules] = useState<PaintRule[]>([])
+  const [openscad, setOpenscad] = useState<OpenscadStatus | null>(null)
+  const [aiProblem, setAiProblem] = useState<string | null>(null)
+  const [renderFailed, setRenderFailed] = useState(false)
+  const projectOpen = useRef(false)
+  projectOpen.current = project !== null
   const objectsToken = useRef(0)
   const movedCode = useRef<string | null>(null)
   const activity = useAiActivity(messages, busy)
@@ -111,6 +122,12 @@ export function App() {
     const result = await window.studio.render({ code: currentCode, ops: currentOps, part: currentPart })
     if (token !== renderToken.current) return
     setRendering(false)
+    if (result.missingOpenscad) {
+      setErrors([])
+      setWarnings([])
+      setRenderInfo('')
+      return
+    }
     setErrors(result.errors)
     setWarnings(result.warnings)
     if (result.ok && result.stl) {
@@ -118,17 +135,47 @@ export function App() {
       setModel(result.parts ?? [{ color: '', stl: result.stl }])
       setStats(result.stats ?? null)
       setCheck(result.check ?? null)
+      setRenderFailed(false)
       setRenderInfo(`Rendered in ${(result.durationMs / 1000).toFixed(1)} s`)
     } else if (result.ok || result.errors.every((error) => /model is empty|nothing is drawn/i.test(error.text))) {
       setModel(null)
       setStats(null)
       setCheck(null)
       setErrors([])
+      setRenderFailed(false)
       setRenderInfo('')
     } else {
-      setRenderInfo(result.errors[0]?.text === 'Render cancelled' ? '' : 'Render failed')
+      const cancelled = result.errors[0]?.text === 'Render cancelled'
+      if (!cancelled) setRenderFailed(true)
+      setRenderInfo(cancelled ? '' : 'Render failed')
     }
   }, [project])
+
+  const renderLatest = useRef(render)
+  renderLatest.current = render
+
+  useEffect(() => {
+    window.studio.openscad.status().then(setOpenscad)
+    return window.studio.openscad.onStatus(setOpenscad)
+  }, [])
+
+  const openscadPath = openscad?.state === 'ready' ? openscad.path : null
+
+  useEffect(() => {
+    if (!openscadPath) return
+    window.studio.settings.get().then(setSettings)
+    renderLatest.current()
+  }, [openscadPath])
+
+  useEffect(() => window.studio.project.onLiveCodeRequest((id) => window.studio.project.liveCode(id, projectOpen.current ? latest.current.code : null)), [])
+
+  useEffect(() => {
+    if (project) return
+    window.studio.ai
+      .readiness()
+      .then((readiness) => setAiProblem(readiness.ready ? null : readiness.problem))
+      .catch(() => setAiProblem(null))
+  }, [settings, project])
 
   const openProject = useCallback(
     async (opened: ProjectState | null) => {
@@ -149,6 +196,7 @@ export function App() {
       setCheck(null)
       setErrors([])
       setWarnings([])
+      setRenderFailed(false)
       setMessages(await window.studio.ai.messages())
       setSettings(await window.studio.settings.get())
     },
@@ -178,7 +226,7 @@ export function App() {
       }
     }, keepCurrent ? 300 : moveMode ? 0 : 1200)
     return () => clearTimeout(timer)
-  }, [project, moveMode, code, ops, part])
+  }, [project, moveMode, code, ops, part, openscadPath])
 
   const editObjects = (nextCode: string, label: string, keepObjects: boolean): void => {
     if (nextCode === latest.current.code) return
@@ -250,6 +298,7 @@ export function App() {
     setCheck(null)
     setErrors([])
     setWarnings([])
+    setRenderFailed(false)
     setRenderInfo('')
     setObjectsError(null)
   }, [code, ops])
@@ -298,6 +347,7 @@ export function App() {
       setPaintRules(rules)
       instance.setPaintRules(rules)
       if (request.parts) {
+        setRenderFailed(false)
         setModel(request.parts)
         instance.showModel(request.parts, true)
       }
@@ -338,8 +388,16 @@ export function App() {
     toast('Earlier version restored')
   }
 
+  const stalePreview = renderFailed && model !== null
+
+  const refuseStaleExport = (): boolean => {
+    if (stalePreview) toast(STALE_EXPORT_REASON, 'error')
+    return stalePreview
+  }
+
   const exportMesh = async (format: 'stl' | '3mf'): Promise<void> => {
     setExportMenu(false)
+    if (refuseStaleExport()) return
     try {
       const path = await window.studio.exportMesh({ code, ops, part, format })
       if (path) toast(`Exported ${path}`)
@@ -409,13 +467,15 @@ export function App() {
     return prepareImage('Annotated view from the user (numbered pins and red marks show what they mean)', instance.snapshot())
   }
 
-  const fixPrintIssues = (issues: PrintIssue[]): Promise<void> => sendChat(printFixRequest(issues))
+  const askAi = (request: string): Promise<void> => sendChat(request)
+
+  const fixPrintIssues = (issues: PrintIssue[]): Promise<void> => askAi(printFixRequest(issues))
 
   const showSpot = (at: Vector3): void => viewer.current?.markSpot(at)
 
   const quickAction = async (prompt: string): Promise<void> => {
     const view = await annotatedView()
-    await sendChat(prompt, { images: [...attachments.images, ...(view ? [view] : [])], pins: attachments.pins })
+    await sendChat(prompt, withExtraImage(attachments, view))
   }
 
   const undo = async (): Promise<void> => {
@@ -489,10 +549,14 @@ export function App() {
           showWelcome()
           return
         }
+        if (!projectOpen.current || state.code !== latest.current.code) {
+          openProject(state)
+          return
+        }
         setProject(state)
         setHistory(state.history)
       }),
-    [showWelcome]
+    [showWelcome, openProject]
   )
 
   const saveAs = async (): Promise<void> => {
@@ -537,7 +601,7 @@ export function App() {
     if (command.type === 'save') saveExplicit()
     if (command.type === 'saveAs') saveAs()
     if (command.type === 'export') exportMesh(command.format)
-    if (command.type === 'slicer') setSlicerApp(command.app)
+    if (command.type === 'slicer' && !refuseStaleExport()) setSlicerApp(command.app)
     if (command.type === 'closeProject') {
       canLeaveProject().then((leave) => {
         if (leave) closeProject()
@@ -566,6 +630,12 @@ export function App() {
 
   if (!settings) return <div className="loading">Loading...</div>
 
+  const downloadOpenscad = (): Promise<string | null> => window.studio.openscad.download().catch((error: Error) => error.message)
+
+  const settingsDialog = showSettings && (
+    <SettingsDialog settings={settings} openscad={openscad} onDownloadOpenscad={downloadOpenscad} onSave={updateSettings} onClose={() => setShowSettings(false)} />
+  )
+
   if (!project) {
     return (
       <>
@@ -585,8 +655,10 @@ export function App() {
             }
           }}
           onSettings={() => setShowSettings(true)}
+          aiProblem={aiProblem}
         />
-        {showSettings && <SettingsDialog settings={settings} onSave={updateSettings} onClose={() => setShowSettings(false)} />}
+        {settingsDialog}
+        <OpenscadNotice status={openscad} onRetry={downloadOpenscad} />
         <Toasts toasts={toasts} />
       </>
     )
@@ -614,9 +686,11 @@ export function App() {
       </button>
       {exportMenu && (
         <div className="menu-items" onMouseLeave={() => setExportMenu(false)}>
+          {stalePreview && <div className="stale-preview-reason">{STALE_EXPORT_REASON}</div>}
           {(['bambu', 'snapmaker', 'orca'] as SlicerApp[]).map((app) => (
             <button
               key={app}
+              disabled={stalePreview}
               onClick={() => {
                 setExportMenu(false)
                 setSlicerApp(app)
@@ -625,8 +699,12 @@ export function App() {
               {SLICER_APP_LABEL[app]} project
             </button>
           ))}
-          <button onClick={() => exportMesh('stl')}>STL (any printer)</button>
-          <button onClick={() => exportMesh('3mf')}>3MF (any printer, keeps colours)</button>
+          <button disabled={stalePreview} onClick={() => exportMesh('stl')}>
+            STL (any printer)
+          </button>
+          <button disabled={stalePreview} onClick={() => exportMesh('3mf')}>
+            3MF (any printer, keeps colours)
+          </button>
         </div>
       )}
     </div>
@@ -641,6 +719,7 @@ export function App() {
       stats={stats}
       check={check}
       onFixPrintIssues={fixPrintIssues}
+      onAskAi={askAi}
       onShowSpot={showSpot}
       rendering={rendering}
       fitProblem={fitProblem}
@@ -828,7 +907,12 @@ export function App() {
               toast('View attached to the chat')
             }}
           />
-          {simple && model && check && !busy && <PrintCheckBadge check={check} onFix={fixPrintIssues} onShow={showSpot} />}
+          {stalePreview && (
+            <div className="stale-preview" title={STALE_EXPORT_REASON}>
+              {STALE_PREVIEW_LABEL}
+            </div>
+          )}
+          {simple && model && check && !busy && !stalePreview && <PrintCheckBadge check={check} onFix={fixPrintIssues} onShow={showSpot} />}
           {simple && errors.length > 0 && !busy && code.trim() !== '' && (
             <div className="viewer-problem">
               The model has a problem: {errors[0].text}
@@ -856,7 +940,8 @@ export function App() {
           />
         </section>
       </main>
-      {showSettings && <SettingsDialog settings={settings} onSave={updateSettings} onClose={() => setShowSettings(false)} />}
+      {settingsDialog}
+      <OpenscadNotice status={openscad} onRetry={downloadOpenscad} />
       {slicerApp && (
         <SlicerDialog
           app={slicerApp}

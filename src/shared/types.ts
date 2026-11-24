@@ -60,6 +60,7 @@ export interface RenderResult {
   errors: RenderMessage[]
   warnings: RenderMessage[]
   durationMs: number
+  missingOpenscad?: boolean
 }
 
 export interface RenderMessage {
@@ -130,6 +131,7 @@ export interface Settings {
   printerName: string
   recentProjects: string[]
   slicerPreferences: Partial<Record<SlicerApp, SlicerPreferences>>
+  fitClearance: number
 }
 
 export interface ChatMessage {

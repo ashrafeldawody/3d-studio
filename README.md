@@ -31,7 +31,7 @@ Switch to **Expert** for the code editor, the operations stack with 3D handles, 
 ## Requirements
 
 - [Node.js](https://nodejs.org) 20 or newer
-- [OpenSCAD](https://openscad.org/downloads.html) (2021.01 or newer)
+- [OpenSCAD](https://openscad.org/downloads.html) (2021.01 or newer). On Windows the app downloads it by itself the first time, into its own data folder; on macOS and Linux install it yourself.
 - Optional: an [OpenRouter API key](https://openrouter.ai/keys)
 - Optional: [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in
 - Optional: Snapmaker Orca or OrcaSlicer, for slicer project export
@@ -100,7 +100,8 @@ Operations from the **Operations** tab are applied on top of the code when rende
 
 ## Settings
 
-- **OpenSCAD program**: detected automatically on common install paths.
+- **OpenSCAD program**: detected automatically on common install paths. If none is found on Windows, the official portable build is downloaded from openscad.org, checked against its published checksum and unzipped; **Download it again** fetches the newest one.
+- **Gap between parts that fit together**: once you know what fits on your printer, the assistant uses that gap instead of guessing.
 - **OpenRouter API key**: stored encrypted with the operating system's key store.
 - **Claude Code program**: detected automatically (`~/.local/bin/claude`). Use the native executable rather than an npm `.cmd` shim on Windows.
 - **Let Claude Code run commands**: allows its `Bash` tool so it can render and check its own work. Off by default; file edits are always allowed in the project folder.

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { MeshStats, PlateSize, PrintCheck, PrintIssue, Vector3 } from '@shared/types'
 import { PRINTER_PRESETS } from '@shared/printers'
+import { shrinkToFitRequest, splitToFitRequest } from '@shared/chat'
 import { ColorPalette, FILAMENT_COLORS } from './ContextMenu'
 import { PrintCheckSummary } from './PrintCheck'
 
@@ -12,6 +13,7 @@ interface Props {
   stats: MeshStats | null
   check: PrintCheck | null
   onFixPrintIssues(issues: PrintIssue[]): void
+  onAskAi(request: string): void
   onShowSpot(at: Vector3): void
   rendering: boolean
   fitProblem: string | null
@@ -61,7 +63,7 @@ function SizeField({ label, value, onCommit }: { label: string; value: number; o
   )
 }
 
-export function ProjectPanel({ plate, isDefault, onPlateChange, onMakeDefault, stats, check, onFixPrintIssues, onShowSpot, rendering, fitProblem, colors, onRecolor }: Props) {
+export function ProjectPanel({ plate, isDefault, onPlateChange, onMakeDefault, stats, check, onFixPrintIssues, onAskAi, onShowSpot, rendering, fitProblem, colors, onRecolor }: Props) {
   const [editingColor, setEditingColor] = useState<string | null>(null)
   const presetValue = PRINTER_PRESETS.some((preset) => preset.name === plate.printer) ? plate.printer : ''
 
@@ -128,11 +130,17 @@ export function ProjectPanel({ plate, isDefault, onPlateChange, onMakeDefault, s
             <dd className={fitProblem ? 'bad' : 'ok'}>{fitProblem ?? 'Fits'}</dd>
           </dl>
         )}
+        {stats && fitProblem && (
+          <div className="fit-actions">
+            <button onClick={() => onAskAi(splitToFitRequest(fitProblem))}>Split it into pieces that fit</button>
+            <button onClick={() => onAskAi(shrinkToFitRequest(fitProblem))}>Make it smaller so it fits</button>
+          </div>
+        )}
       </section>
       {stats && check && (
         <section>
           <h3>Print check</h3>
-          <PrintCheckSummary check={check} onFix={onFixPrintIssues} onShow={onShowSpot} />
+          <PrintCheckSummary check={check} onFix={onFixPrintIssues} onShow={onShowSpot} onAsk={onAskAi} />
         </section>
       )}
       <section>

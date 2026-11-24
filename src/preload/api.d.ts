@@ -1,3 +1,5 @@
+import type { AiReadiness } from '@shared/aiReadiness'
+import type { OpenscadStatus } from '@shared/openscad'
 import type { PaintRule, PaintedTriangle } from '@shared/paint'
 import type {
   RenderedObject,
@@ -61,6 +63,14 @@ export interface StudioApi {
     restore(id: string): Promise<{ code: string; history: HistoryEntry[] }>
     reveal(): Promise<void>
     onCodeChanged(callback: (code: string) => void): () => void
+    onLiveCodeRequest(callback: (id: string) => void): () => void
+    liveCode(id: string, code: string | null): void
+  }
+  openscad: {
+    canDownload: boolean
+    status(): Promise<OpenscadStatus>
+    download(): Promise<string | null>
+    onStatus(callback: (status: OpenscadStatus) => void): () => void
   }
   render(payload: { code: string; ops: Operation[]; part: string }): Promise<RenderResult>
   renderObjects(payload: { code: string; ops: Operation[]; part: string }): Promise<RenderedObject[]>
@@ -78,6 +88,7 @@ export interface StudioApi {
     clear(): Promise<void>
     stop(): Promise<void>
     send(payload: { prompt: string; ops: Operation[]; part: string; code: string; attachments: ChatAttachments }): Promise<void>
+    readiness(): Promise<AiReadiness>
     onEvent(callback: (event: ChatEvent) => void): () => void
   }
   menu: {

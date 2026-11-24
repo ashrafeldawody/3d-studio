@@ -1,17 +1,41 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Settings } from '@shared/types'
 import { PRINTER_PRESETS } from '@shared/printers'
+import { MAX_FIT_CLEARANCE, clampFitClearance } from '@shared/promptFacts'
+import { openscadStatusText } from '@shared/openscad'
+import type { OpenscadStatus } from '@shared/openscad'
+import { openOpenscadDownloadPage } from './OpenscadNotice'
 
 interface Props {
   settings: Settings
+  openscad: OpenscadStatus | null
+  onDownloadOpenscad(): Promise<string | null>
   onSave(update: Partial<Settings>): void
   onClose(): void
 }
 
 const validSize = (value: number, fallback: number): number => (Number.isFinite(value) && value >= 10 ? Math.min(value, 2000) : fallback)
 
-export function SettingsDialog({ settings, onSave, onClose }: Props) {
+function openscadHint(status: OpenscadStatus | null): string {
+  if (!status) return ''
+  if (status.state === 'ready') return `OpenSCAD is the free program that draws your design. The app is using the copy at ${status.path}.`
+  return openscadStatusText(status)
+}
+
+export function SettingsDialog({ settings, openscad, onDownloadOpenscad, onSave, onClose }: Props) {
   const [draft, setDraft] = useState<Settings>(settings)
+  const [downloadProblem, setDownloadProblem] = useState<string | null>(null)
+  const downloading = openscad?.state === 'downloading'
+  const openscadPath = openscad?.state === 'ready' ? openscad.path : null
+
+  useEffect(() => {
+    if (openscadPath) setDraft((current) => ({ ...current, openscadPath }))
+  }, [openscadPath])
+
+  const downloadAgain = async (): Promise<void> => {
+    setDownloadProblem(null)
+    setDownloadProblem(await onDownloadOpenscad())
+  }
   const set = <K extends keyof Settings>(key: K, value: Settings[K]): void => setDraft({ ...draft, [key]: value })
   const presetValue = PRINTER_PRESETS.some((preset) => preset.name === draft.printerName) ? draft.printerName : ''
 
@@ -64,6 +88,18 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
             </label>
           </div>
           <p className="hint">The default plate for new projects. Each project can use a different plate: change it in the Project panel on the left.</p>
+          <label className="field">
+            <span>Gap between parts that fit together (mm)</span>
+            <input
+              type="number"
+              min={0}
+              max={MAX_FIT_CLEARANCE}
+              step={0.05}
+              value={draft.fitClearance}
+              onChange={(event) => set('fitClearance', Number(event.target.value))}
+            />
+          </label>
+          <p className="hint">0 lets the assistant choose (0.2 to 0.4 mm). If parts come out too tight on your printer, raise it; too loose, lower it.</p>
         </section>
         <section>
           <h3>OpenSCAD</h3>
@@ -71,6 +107,19 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
             <span>OpenSCAD program</span>
             <input value={draft.openscadPath} onChange={(event) => set('openscadPath', event.target.value)} />
           </label>
+          <p className="hint">
+            {openscadHint(openscad)}{' '}
+            {window.studio.openscad.canDownload ? (
+              <button className="link" disabled={downloading} onClick={downloadAgain}>
+                Download it again
+              </button>
+            ) : (
+              <button className="link" onClick={openOpenscadDownloadPage}>
+                Open the download page
+              </button>
+            )}
+            {downloadProblem && <span className="error-text"> Could not download it again. {downloadProblem}</span>}
+          </p>
           <label className="checkbox">
             <input type="checkbox" checked={draft.autoRender} onChange={(event) => set('autoRender', event.target.checked)} />
             Render automatically while typing
@@ -129,7 +178,13 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
           <button
             className="primary"
             onClick={() => {
-              onSave({ ...draft, bedX: validSize(draft.bedX, settings.bedX), bedY: validSize(draft.bedY, settings.bedY), bedZ: validSize(draft.bedZ, settings.bedZ) })
+              onSave({
+                ...draft,
+                bedX: validSize(draft.bedX, settings.bedX),
+                bedY: validSize(draft.bedY, settings.bedY),
+                bedZ: validSize(draft.bedZ, settings.bedZ),
+                fitClearance: clampFitClearance(draft.fitClearance)
+              })
               onClose()
             }}
           >

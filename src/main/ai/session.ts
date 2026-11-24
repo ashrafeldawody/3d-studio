@@ -6,6 +6,7 @@ import { cachedPreviewColors, describePreviewColors, describePreviewPrintCheck, 
 import { OUTLINE_MODEL_MB, traceOutline } from '../outline'
 import { importArtwork, importMeshFile, loadChat, readCode, saveChat, snapshot, studioDir, writeCode } from '../project'
 import { loadSettings } from '../settings'
+import { whenOpenscadSettles } from '../openscadInstall'
 import { AiRunContext } from './context'
 import { runClaudeCode } from './claudeCode'
 import { runCliAgent } from './cliAgents'
@@ -20,9 +21,14 @@ export interface ChatHost {
 const MAX_AUTO_FIX_ROUNDS = 2
 
 let controller: AbortController | null = null
+let activeDir: string | null = null
 
 export function stopChat(): void {
   controller?.abort()
+}
+
+export function stopChatIn(dir: string): void {
+  if (activeDir === dir) stopChat()
 }
 
 export function chatMessages(dir: string): ChatMessage[] {
@@ -40,8 +46,9 @@ export async function sendChat(
   if (controller) throw new Error('The assistant is still working on the previous message.')
   const settings = loadSettings()
   const store = loadChat(request.dir)
-  controller = new AbortController()
-  const signal = controller.signal
+  const turn = new AbortController()
+  const signal = turn.signal
+  const stopped = new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
   const startCode = readCode(request.dir)
   snapshot(request.dir, 'Before AI change', 'save')
   let roundTexts: string[] = []
@@ -63,7 +70,10 @@ export async function sendChat(
       writeCode(request.dir, code)
       host.codeChanged(code)
     },
-    render: () => renderModel({ dir: request.dir, code: readCode(request.dir), ops: request.ops, part: request.part, channel: `${request.dir}:ai` }),
+    render: async () => {
+      await Promise.race([whenOpenscadSettles(), stopped])
+      return renderModel({ dir: request.dir, code: readCode(request.dir), ops: request.ops, part: request.part, channel: `${request.dir}:ai` })
+    },
     captureView: (view, result) => host.captureView(view, result),
     emit: host.emit,
     addMessage
@@ -73,10 +83,12 @@ export async function sendChat(
   const fullPrompt = pinText ? `${request.prompt}\n\n${pinText}` : request.prompt
   const attachedNames = (request.attachments.files ?? []).map((file) => `📎 ${file.name}`).join('\n')
   addMessage('user', attachedNames ? `${fullPrompt}\n\n${attachedNames}` : fullPrompt, images.map((image) => image.thumbnail))
-  const artworkNotes = importAttachedArtwork(request.dir, images, context.writeCode, addMessage)
-  const fileNotes = shareAttachedFiles(request.dir, request.attachments.files ?? [], settings.aiProvider === 'openrouter', addMessage)
+  controller = turn
+  activeDir = request.dir
   host.emit({ type: 'busy', busy: true })
   try {
+    const artworkNotes = importAttachedArtwork(request.dir, images, context.writeCode, addMessage)
+    const fileNotes = shareAttachedFiles(request.dir, request.attachments.files ?? [], settings.aiProvider === 'openrouter', addMessage)
     const labelled = images.map((image, index) => ({ label: `Image ${index + 1}: ${image.name}`, dataUrl: image.dataUrl }))
     if (settings.attachViewToAi && !images.some((image) => image.name.startsWith('Annotated'))) {
       const view = await host.captureView('iso')
@@ -118,7 +130,7 @@ export async function sendChat(
       if (!settings.autoFixRenderErrors) break
       if (readCode(request.dir) === startCode) break
       const check = await context.render()
-      if (check.ok) break
+      if (check.ok || check.missingOpenscad) break
       if (fixes === MAX_AUTO_FIX_ROUNDS) {
         addMessage('error', `The model still does not render:\n${summariseRender(check)}`)
         break
@@ -130,15 +142,19 @@ export async function sendChat(
   } catch (error) {
     if (!signal.aborted) addMessage('error', (error as Error).message)
   } finally {
-    if (signal.aborted) addMessage('info', 'Stopped.')
     controller = null
-    const endCode = readCode(request.dir)
-    if (endCode !== startCode) {
-      host.codeChanged(endCode)
-      const label = request.prompt.length > 60 ? `${request.prompt.slice(0, 57)}...` : request.prompt
-      snapshot(request.dir, `AI: ${label}`, 'ai')
+    activeDir = null
+    try {
+      if (signal.aborted) addMessage('info', 'Stopped.')
+      const endCode = readCode(request.dir)
+      if (endCode !== startCode) {
+        host.codeChanged(endCode)
+        const label = request.prompt.length > 60 ? `${request.prompt.slice(0, 57)}...` : request.prompt
+        snapshot(request.dir, `AI: ${label}`, 'ai')
+      }
+    } finally {
+      host.emit({ type: 'busy', busy: false })
     }
-    host.emit({ type: 'busy', busy: false })
   }
 }
 

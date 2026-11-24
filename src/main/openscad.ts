@@ -5,10 +5,12 @@ import { join } from 'path'
 import { COLOR_ECHO_PREFIX, GeneratedSource, generateColorPass, generateWithOperations, geometryStatements, isolateStatement, sceneObjects } from '@shared/scad'
 import { describePrintCheck } from '@shared/printability'
 import type { ColorPart, MeshStats, Operation, PrintCheck, RenderMessage, RenderResult, RenderedObject } from '@shared/types'
+import { fileStamps } from './fileStamps'
 import { finalizeMesh, mergeStls } from './meshJobs'
 import { loadSettings } from './settings'
 
 export const RENDER_SOURCE_NAME = '.studio-render.scad'
+const LIBRARY_FOLDER = 'lib'
 
 const running = new Map<string, Set<ChildProcess>>()
 
@@ -30,6 +32,7 @@ interface PassResult {
   empty: boolean
   cancelled: boolean
   startError?: string
+  missingProgram?: boolean
 }
 
 function parseMessages(log: string, mapLine: (line: number) => number): { errors: RenderMessage[]; warnings: RenderMessage[] } {
@@ -100,7 +103,8 @@ function runPass(request: RenderRequest, channel: string, generated: GeneratedSo
     child.stderr?.on('data', (chunk) => (log += chunk.toString()))
     child.on('error', (error) => {
       running.get(channel)?.delete(child)
-      resolve(passFailure(`Could not start OpenSCAD at "${settings.openscadPath}". Install OpenSCAD or set its path in Settings. (${error.message})`))
+      const failure = passFailure(`Could not start OpenSCAD at "${settings.openscadPath}". Install OpenSCAD or set its path in Settings. (${error.message})`)
+      resolve({ ...failure, missingProgram: (error as NodeJS.ErrnoException).code === 'ENOENT' })
     })
     child.on('close', (code, signal) => {
       running.get(channel)?.delete(child)
@@ -151,6 +155,7 @@ function cacheKey(request: RenderRequest): string {
   if (existsSync(assets)) {
     for (const name of readdirSync(assets).sort()) hash.update(`${name}:${statSync(join(assets, name)).mtimeMs}`)
   }
+  for (const stamp of fileStamps(join(request.dir, LIBRARY_FOLDER), LIBRARY_FOLDER)) hash.update(stamp)
   return hash.digest('hex')
 }
 
@@ -258,7 +263,7 @@ async function renderFresh(request: RenderRequest): Promise<RenderResult> {
   const passOutput = (index: number): string => join(request.dir, '.studio', `${outputBase}-pass-${index}.stl`)
   const base = await runPass(request, channel, generateColorPass(request.code, request.ops, '', false), passSource(0), passOutput(0))
   if (base.cancelled) return finish({ ok: false, log: base.log, errors: [{ text: 'Render cancelled' }], warnings: base.warnings })
-  if (passFailed(base)) return finish({ ok: false, log: base.log, errors: failureErrors(base), warnings: base.warnings })
+  if (passFailed(base)) return finish({ ok: false, log: base.log, errors: failureErrors(base), warnings: base.warnings, missingOpenscad: base.missingProgram })
   const colors = findColors(base.log)
   const warnings = colors.length ? base.warnings.filter((warning) => !/top level/i.test(warning.text)) : base.warnings
   const blankPlate = (): RenderResult =>

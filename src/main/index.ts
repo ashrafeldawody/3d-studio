@@ -40,7 +40,11 @@ import {
   writeCode
 } from './project'
 import { loadSettings, rememberProject, saveSettings } from './settings'
-import { chatMessages, clearChat, sendChat, stopChat } from './ai/session'
+import { downloadOpenscadAgain, ensureOpenscad, watchOpenscad } from './openscadInstall'
+import { programExists } from './programs'
+import { aiReadiness } from '@shared/aiReadiness'
+import { chatEventReachesProject } from '@shared/chat'
+import { chatMessages, clearChat, sendChat, stopChat, stopChatIn } from './ai/session'
 import { listOpenRouterModels } from './ai/openrouter'
 import { listAgentModels } from './ai/cliAgents'
 
@@ -112,13 +116,15 @@ function createWindow(): void {
   refreshMenu()
   closeApproved = false
   window.on('close', (event) => {
-    if (closeApproved || !currentDir || !isDraft(currentDir)) return
+    if (closeApproved || !currentDir) return
     event.preventDefault()
-    confirmLeave(null).then((leave) => {
-      if (!leave) return
-      closeApproved = true
-      window?.close()
-    })
+    liveCode()
+      .then((code) => confirmLeave(code))
+      .then((leave) => {
+        if (!leave) return
+        closeApproved = true
+        window?.close()
+      })
   })
   window.webContents.on('render-process-gone', (_event, details) => {
     if (details.reason === 'clean-exit') return
@@ -149,7 +155,30 @@ const send = (channel: string, payload?: unknown): void => {
   window?.webContents.send(channel, payload)
 }
 
-const watchCurrent = (dir: string): void => watchModel(dir, (code) => send('project:codeChanged', code))
+const sendToProject = (dir: string, channel: string, payload?: unknown): void => {
+  if (dir === currentDir) send(channel, payload)
+}
+
+const watchCurrent = (dir: string): void => watchModel(dir, (code) => sendToProject(dir, 'project:codeChanged', code))
+
+const pendingCodeRequests = new Map<string, (code: string | null) => void>()
+const LIVE_CODE_TIMEOUT_MS = 1500
+
+function liveCode(): Promise<string | null> {
+  if (!window) return Promise.resolve(null)
+  const id = `${Date.now()}-${Math.random()}`
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingCodeRequests.delete(id)
+      resolve(null)
+    }, LIVE_CODE_TIMEOUT_MS)
+    pendingCodeRequests.set(id, (code) => {
+      clearTimeout(timer)
+      resolve(code)
+    })
+    send('project:liveCodeRequest', id)
+  })
+}
 
 function projectPainter(dir: string): Painter | null {
   const manual = createPaintIndex(readPaint(dir))
@@ -160,6 +189,7 @@ function projectPainter(dir: string): Painter | null {
 
 function openProject(dir: string): ProjectState {
   const state = loadProject(dir)
+  if (currentDir && currentDir !== dir) stopChatIn(currentDir)
   currentDir = dir
   markSession(dir)
   if (!state.draft) rememberProject(dir)
@@ -170,6 +200,7 @@ function openProject(dir: string): ProjectState {
 }
 
 function releaseProject(dir: string): void {
+  stopChatIn(dir)
   stopWatching()
   cancelRender(dir)
   cancelObjectRenders(dir)
@@ -413,6 +444,7 @@ function registerIpc(): void {
   ipcMain.handle('settings:set', (_event, update) => {
     const saved = saveSettings(update)
     refreshMenu()
+    send('openscad:status', ensureOpenscad())
     return saved
   })
 
@@ -514,9 +546,14 @@ function registerIpc(): void {
     if (currentDir) shell.openPath(currentDir)
   })
 
-  ipcMain.handle('render', (_event, payload: { code: string; ops: Operation[]; part: string }) =>
-    renderModel({ dir: requireProject(), ...payload })
-  )
+  ipcMain.handle('render', async (_event, payload: { code: string; ops: Operation[]; part: string }) => {
+    const result = await renderModel({ dir: requireProject(), ...payload })
+    if (result.missingOpenscad) ensureOpenscad()
+    return result
+  })
+
+  ipcMain.handle('openscad:status', () => ensureOpenscad())
+  ipcMain.handle('openscad:download', () => downloadOpenscadAgain())
   ipcMain.handle('render:objects', (_event, payload: { code: string; ops: Operation[]; part: string }) =>
     renderObjects({ dir: requireProject(), ...payload })
   )
@@ -592,13 +629,16 @@ function registerIpc(): void {
     }
     sendChat(
       {
-        emit: (event) => send('ai:event', event),
-        codeChanged: (code) => send('project:codeChanged', code),
-        captureView
+        emit: (event) => {
+          if (chatEventReachesProject(event, dir, currentDir)) send('ai:event', event)
+        },
+        codeChanged: (code) => sendToProject(dir, 'project:codeChanged', code),
+        captureView: (view, result) => (dir === currentDir ? captureView(view, result) : Promise.resolve(null))
       },
       { dir, prompt: payload.prompt, ops: payload.ops, part: payload.part, attachments: payload.attachments ?? { images: [], pins: [] } }
-    ).catch((error) => send('ai:event', { type: 'message', message: { id: `${Date.now()}`, role: 'error', text: error.message, createdAt: Date.now() } }))
+    ).catch((error) => sendToProject(dir, 'ai:event', { type: 'message', message: { id: `${Date.now()}`, role: 'error', text: error.message, createdAt: Date.now() } }))
   })
+  ipcMain.handle('ai:readiness', () => aiReadiness(loadSettings(), programExists))
 
   ipcMain.handle('outline:trace', (_event, payload: { dataUrl: string; fileName: string }) =>
     traceOutline(Buffer.from(payload.dataUrl.split(',')[1], 'base64'), payload.fileName, (progress) => send('outline:progress', progress))
@@ -607,6 +647,11 @@ function registerIpc(): void {
   ipcMain.on('svg:converted', (_event, payload: { id: string; artwork?: VectorArtwork; error?: string }) => {
     pendingConversions.get(payload.id)?.(payload)
     pendingConversions.delete(payload.id)
+  })
+
+  ipcMain.on('project:liveCode', (_event, payload: { id: string; code: string | null }) => {
+    pendingCodeRequests.get(payload.id)?.(payload.code)
+    pendingCodeRequests.delete(payload.id)
   })
 
   ipcMain.on('capture:response', (_event, payload: { id: string; dataUrl: string | null }) => {
@@ -632,6 +677,8 @@ app.whenReady().then(() => {
   removeEmptyDrafts(draftsRoot())
   registerIpc()
   createWindow()
+  watchOpenscad((status) => send('openscad:status', status))
+  ensureOpenscad()
   if (interrupted) window?.webContents.once('did-finish-load', () => offerRecovery(interrupted))
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

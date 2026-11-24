@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { ChatAttachments } from '@shared/types'
 import { TEMPLATES } from '@shared/templates'
 import type { DesignTemplate } from '@shared/templates'
+import { AI_OPTIONAL_REMINDER } from '@shared/aiReadiness'
 import { formatFileSize, readChatFiles } from '../lib/chatFiles'
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
   onImport(): void
   onOpenRecent(dir: string): void
   onSettings(): void
+  aiProblem: string | null
 }
 
 const IDEAS = [
@@ -24,7 +26,7 @@ const IDEAS = [
   'A cable organiser clip for 5 cables, 6 mm thick each'
 ]
 
-export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, onOpen, onImport, onOpenRecent, onSettings }: Props) {
+export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, onOpen, onImport, onOpenRecent, onSettings, aiProblem }: Props) {
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
   const [images, setImages] = useState<ChatAttachments['images']>([])
@@ -95,6 +97,15 @@ export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, o
             }
           }}
         />
+        {aiProblem && (
+          <p className="welcome-ai-note">
+            {aiProblem}{' '}
+            <button className="link" onClick={onSettings}>
+              Open Settings
+            </button>{' '}
+            {AI_OPTIONAL_REMINDER}
+          </p>
+        )}
         {files.length > 0 && (
           <div className="composer-attachments">
             {files.map((item, index) => (
