@@ -128,6 +128,7 @@ export class ModelViewer {
   private paintFrame = 0
   private emittedPaint: PaintedTriangle[] | null = null
   private paintColorCache = new Map<string, THREE.Color>()
+  private spotMarker: THREE.Mesh | null = null
   onContextMenu: ((context: ViewerContext) => void) | null = null
   onObjectSelect: ((index: number | null) => void) | null = null
   onObjectMove: ((index: number, delta: Vector3) => void) | null = null
@@ -311,6 +312,7 @@ export class ModelViewer {
     this.partColors = null
     this.neighbors = null
     this.paintSource = []
+    this.markSpot(null)
   }
 
   setPaintRules(rules: PaintRule[]): void {
@@ -804,6 +806,27 @@ export class ModelViewer {
     this.camera.far = Math.max(this.camera.far, distance * 20)
     this.camera.updateProjectionMatrix()
     this.controls.update()
+  }
+
+  markSpot(point: Vector3 | null): void {
+    if (this.spotMarker) {
+      this.scene.remove(this.spotMarker)
+      this.spotMarker.geometry.dispose()
+      ;(this.spotMarker.material as THREE.Material).dispose()
+      this.spotMarker = null
+    }
+    if (!point) return
+    const modelSize = this.bounds().getSize(new THREE.Vector3()).length()
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.max(modelSize / 90, 0.4), 20, 14),
+      new THREE.MeshBasicMaterial({ color: 0xe0b341, depthTest: false, transparent: true, opacity: 0.85 })
+    )
+    marker.position.set(...point)
+    marker.renderOrder = 18
+    this.scene.add(marker)
+    this.spotMarker = marker
+    const reach = Math.max(modelSize / 3, 6)
+    this.frameBox(new THREE.Box3().setFromCenterAndSize(marker.position, new THREE.Vector3(reach, reach, reach)))
   }
 
   private preventContextMenu = (event: Event): void => {

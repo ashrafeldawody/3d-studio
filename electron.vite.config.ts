@@ -14,6 +14,7 @@ export default defineConfig({
   renderer: {
     root: resolve('src/renderer'),
     resolve: { alias: { '@shared': resolve('src/shared') } },
+    server: { fs: { allow: [resolve('.')] } },
     plugins: [react()]
   }
 })

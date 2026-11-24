@@ -266,9 +266,12 @@ function readColorGroups(xml: string): Map<string, (string | undefined)[]> {
   return groups
 }
 
+const unescapeXml = (text: string): string =>
+  text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
+
 function attributes(tag: string): Record<string, string> {
   const result: Record<string, string> = {}
-  for (const match of tag.matchAll(/([\w:]+)\s*=\s*"([^"]*)"/g)) result[match[1]] = match[2]
+  for (const match of tag.matchAll(/([\w:]+)\s*=\s*"([^"]*)"/g)) result[match[1]] = unescapeXml(match[2])
   return result
 }
 
@@ -415,7 +418,7 @@ function readSlicerSettings(files: Record<string, Uint8Array>): SlicerSettings {
       const [, objectId, body] = match
       const ownSettings = body.split(/<(?:part|volume)\b/)[0]
       const name = ownSettings.match(/key="name"\s+value="([^"]*)"/) ?? body.match(/key="name"\s+value="([^"]*)"/)
-      if (name && !settings.names.has(objectId)) settings.names.set(objectId, name[1])
+      if (name && !settings.names.has(objectId)) settings.names.set(objectId, unescapeXml(name[1]))
       const objectExtruder = extruderIn(ownSettings)
       if (objectExtruder !== undefined) settings.objectExtruders.set(objectId, objectExtruder)
       for (const part of body.matchAll(/<part\b([^>]*)>([\s\S]*?)<\/part>/g)) {
@@ -465,6 +468,7 @@ export function read3mf(data: Uint8Array): NamedMesh[] {
   }
   const filamentColor = (extruder: number | undefined): string | undefined =>
     extruder === undefined ? undefined : slicer.filamentColors[Math.max(extruder, 1) - 1] || undefined
+  const materialColors = slicer.filamentColors.length ? [] : ([...readColorGroups(strFromU8(files[rootPath])).values()][0] ?? [])
   const meshes: NamedMesh[] = []
   const usedNames = new Set<string>()
   const uniqueName = (baseName: string): string => {
@@ -491,7 +495,7 @@ export function read3mf(data: Uint8Array): NamedMesh[] {
     const baseName = root.name ?? `part ${index + 1}`
     const paint = painted.map(({ points, state }) => ({
       points,
-      color: filamentColor(state) ?? PAINT_FALLBACK_COLORS[(state - 1) % PAINT_FALLBACK_COLORS.length]
+      color: filamentColor(state) ?? materialColors[state - 1] ?? PAINT_FALLBACK_COLORS[(state - 1) % PAINT_FALLBACK_COLORS.length]
     }))
     let paintGiven = false
     for (const [color, triangles] of buckets) {

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { MeshStats, PlateSize } from '@shared/types'
+import type { MeshStats, PlateSize, PrintCheck, PrintIssue, Vector3 } from '@shared/types'
 import { PRINTER_PRESETS } from '@shared/printers'
 import { ColorPalette, FILAMENT_COLORS } from './ContextMenu'
+import { PrintCheckSummary } from './PrintCheck'
 
 interface Props {
   plate: PlateSize
@@ -9,6 +10,9 @@ interface Props {
   onPlateChange(plate: PlateSize): void
   onMakeDefault(): void
   stats: MeshStats | null
+  check: PrintCheck | null
+  onFixPrintIssues(issues: PrintIssue[]): void
+  onShowSpot(at: Vector3): void
   rendering: boolean
   fitProblem: string | null
   colors: string[]
@@ -57,7 +61,7 @@ function SizeField({ label, value, onCommit }: { label: string; value: number; o
   )
 }
 
-export function ProjectPanel({ plate, isDefault, onPlateChange, onMakeDefault, stats, rendering, fitProblem, colors, onRecolor }: Props) {
+export function ProjectPanel({ plate, isDefault, onPlateChange, onMakeDefault, stats, check, onFixPrintIssues, onShowSpot, rendering, fitProblem, colors, onRecolor }: Props) {
   const [editingColor, setEditingColor] = useState<string | null>(null)
   const presetValue = PRINTER_PRESETS.some((preset) => preset.name === plate.printer) ? plate.printer : ''
 
@@ -125,6 +129,12 @@ export function ProjectPanel({ plate, isDefault, onPlateChange, onMakeDefault, s
           </dl>
         )}
       </section>
+      {stats && check && (
+        <section>
+          <h3>Print check</h3>
+          <PrintCheckSummary check={check} onFix={onFixPrintIssues} onShow={onShowSpot} />
+        </section>
+      )}
       <section>
         <h3>Colours</h3>
         {colors.length === 0 ? (

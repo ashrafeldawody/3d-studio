@@ -40,6 +40,7 @@ export interface StudioApi {
     openPath(dir: string): Promise<ProjectState>
     startup(): Promise<ProjectState | null>
     quickCreate(name: string): Promise<ProjectState>
+    createFromTemplate(payload: { name: string; code: string }): Promise<ProjectState>
     undo(): Promise<{ code: string; label: string; history: HistoryEntry[] } | null>
     importModels(currentCode: string | null): Promise<ProjectState | null>
     openFile(currentCode: string | null): Promise<ProjectState | null>

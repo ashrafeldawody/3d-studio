@@ -18,6 +18,7 @@ const api: StudioApi = {
     openPath: (dir) => ipcRenderer.invoke('project:openPath', dir),
     startup: () => ipcRenderer.invoke('project:startup'),
     quickCreate: (name) => ipcRenderer.invoke('project:quickCreate', name),
+    createFromTemplate: (payload) => ipcRenderer.invoke('project:createFromTemplate', payload),
     undo: () => ipcRenderer.invoke('project:undo'),
     importModels: (currentCode) => ipcRenderer.invoke('project:import', currentCode),
     openFile: (currentCode) => ipcRenderer.invoke('project:openFile', currentCode),

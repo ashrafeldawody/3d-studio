@@ -3,7 +3,8 @@ import { createHash } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { COLOR_ECHO_PREFIX, GeneratedSource, generateColorPass, generateWithOperations, geometryStatements, isolateStatement, sceneObjects } from '@shared/scad'
-import type { ColorPart, MeshStats, Operation, RenderMessage, RenderResult, RenderedObject } from '@shared/types'
+import { describePrintCheck } from '@shared/printability'
+import type { ColorPart, MeshStats, Operation, PrintCheck, RenderMessage, RenderResult, RenderedObject } from '@shared/types'
 import { finalizeMesh, mergeStls } from './meshJobs'
 import { loadSettings } from './settings'
 
@@ -138,6 +139,7 @@ interface CacheManifest {
   key: string
   colors: string[]
   stats: MeshStats
+  check?: PrintCheck
   warnings: RenderMessage[]
   log: string
 }
@@ -159,13 +161,13 @@ async function readCache(request: RenderRequest, key: string): Promise<RenderRes
   if (!existsSync(manifestPath)) return null
   try {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as CacheManifest
-    if (manifest.key !== key) return null
+    if (manifest.key !== key || !manifest.check) return null
     const parts: ColorPart[] = manifest.colors.map((color, index) => ({
       color,
       stl: new Uint8Array(readFileSync(join(cacheDir(request.dir), `part-${index}.stl`)))
     }))
     const stl = parts.length === 1 ? parts[0].stl : await mergeStls(parts.map((part) => part.stl))
-    return { ok: true, stl, parts, stats: manifest.stats, log: manifest.log, errors: [], warnings: manifest.warnings, durationMs: 0 }
+    return { ok: true, stl, parts, stats: manifest.stats, check: manifest.check, log: manifest.log, errors: [], warnings: manifest.warnings, durationMs: 0 }
   } catch {
     return null
   }
@@ -178,22 +180,37 @@ function writeCache(request: RenderRequest, key: string, result: RenderResult): 
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
     result.parts.forEach((part, index) => writeFileSync(join(dir, `part-${index}.stl`), part.stl))
-    const manifest: CacheManifest = { key, colors: result.parts.map((part) => part.color), stats: result.stats, warnings: result.warnings, log: result.log }
+    const manifest: CacheManifest = {
+      key,
+      colors: result.parts.map((part) => part.color),
+      stats: result.stats,
+      check: result.check,
+      warnings: result.warnings,
+      log: result.log
+    }
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest))
   } catch {
     return
   }
 }
 
-export function cachedPreviewColors(request: RenderRequest): string[] | null {
+function cachedPreview(request: RenderRequest): CacheManifest | null {
   const manifestPath = join(cacheDir(request.dir), 'manifest.json')
   if (!existsSync(manifestPath)) return null
   try {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as CacheManifest
-    return manifest.key === cacheKey(request) ? manifest.colors : null
+    return manifest.key === cacheKey(request) ? manifest : null
   } catch {
     return null
   }
+}
+
+export const cachedPreviewColors = (request: RenderRequest): string[] | null => cachedPreview(request)?.colors ?? null
+
+export function describePreviewPrintCheck(request: RenderRequest): string {
+  const check = cachedPreview(request)?.check
+  if (!check?.issues.length) return ''
+  return describePrintCheck(check).replace('Print check:', 'Print check of the model as it is now, before any change:')
 }
 
 export function describePreviewColors(colors: string[] | null): string {
@@ -261,11 +278,12 @@ async function renderFresh(request: RenderRequest): Promise<RenderResult> {
   const failed = passes.find(passFailed)
   if (failed) return finish({ ok: false, log: failed.log, errors: failureErrors(failed), warnings })
   const outputs = [{ color: '', path: base.stlPath }, ...passes.map((pass, index) => ({ color: colors[index], path: pass.stlPath }))]
-  const mesh = await finalizeMesh(outputs.filter((output): output is { color: string; path: string } => output.path !== null))
+  const produced = outputs.filter((output): output is { color: string; path: string } => output.path !== null)
+  const mesh = await finalizeMesh(produced, !request.quiet && !request.outputName)
   if (!mesh) return blankPlate()
-  const { stl, parts, stats } = mesh
+  const { stl, parts, stats, check } = mesh
   if (request.outputName) writeFileSync(join(request.dir, '.studio', request.outputName), stl)
-  return finish({ ok: true, stl, parts, stats, log: base.log, errors: base.errors, warnings })
+  return finish({ ok: true, stl, parts, stats, check, log: base.log, errors: base.errors, warnings })
 }
 
 const objectCache = new Map<string, ColorPart[] | null>()
@@ -324,5 +342,6 @@ export function summariseRender(result: RenderResult): string {
   for (const warning of result.warnings.slice(0, 20)) lines.push(`WARNING${warning.line ? ` (line ${warning.line})` : ''}: ${warning.text}`)
   const echoes = result.log.split(/\r?\n/).filter((line) => line.startsWith('ECHO:')).slice(0, 20)
   lines.push(...echoes)
+  if (result.ok && result.check) lines.push(describePrintCheck(result.check))
   return lines.join('\n')
 }

@@ -1,10 +1,13 @@
 import { useState } from 'react'
 import type { ChatAttachments } from '@shared/types'
+import { TEMPLATES } from '@shared/templates'
+import type { DesignTemplate } from '@shared/templates'
 import { formatFileSize, readChatFiles } from '../lib/chatFiles'
 
 interface Props {
   recent: string[]
   onStart(name: string, prompt: string, attachments: ChatAttachments): void
+  onStartFromTemplate(name: string, templateCode: string): Promise<void>
   onCreateEmpty(): void
   onOpen(): void
   onImport(): void
@@ -21,11 +24,22 @@ const IDEAS = [
   'A cable organiser clip for 5 cables, 6 mm thick each'
 ]
 
-export function Welcome({ recent, onStart, onCreateEmpty, onOpen, onImport, onOpenRecent, onSettings }: Props) {
+export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, onOpen, onImport, onOpenRecent, onSettings }: Props) {
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
   const [images, setImages] = useState<ChatAttachments['images']>([])
   const [files, setFiles] = useState<NonNullable<ChatAttachments['files']>>([])
+  const [openingTemplateId, setOpeningTemplateId] = useState<string | null>(null)
+
+  const startFromTemplate = async (template: DesignTemplate): Promise<void> => {
+    if (openingTemplateId) return
+    setOpeningTemplateId(template.id)
+    try {
+      await onStartFromTemplate(name.trim() || template.title, template.code)
+    } finally {
+      setOpeningTemplateId(null)
+    }
+  }
 
   const addFiles = async (dropped: File[]): Promise<void> => {
     const read = await readChatFiles(dropped)
@@ -128,6 +142,26 @@ export function Welcome({ recent, onStart, onCreateEmpty, onOpen, onImport, onOp
             </button>
           ))}
         </div>
+        {TEMPLATES.length > 0 && (
+          <section className="template-gallery">
+            <h2 className="template-gallery-title">Start from a ready-made design</h2>
+            <p className="template-gallery-hint">Pick one and change its sizes with sliders. It opens straight away, no AI needed.</p>
+            <div className="template-grid">
+              {TEMPLATES.map((template) => (
+                <button
+                  key={template.id}
+                  className={openingTemplateId === template.id ? 'template-card opening' : 'template-card'}
+                  disabled={openingTemplateId !== null}
+                  onClick={() => startFromTemplate(template)}
+                >
+                  <img className="template-card-image" src={template.image} alt="" draggable={false} />
+                  <span className="template-card-title">{template.title}</span>
+                  <span className="template-card-summary">{template.summary}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         <div className="welcome-secondary">
           <button onClick={onImport} title="Or drag a file anywhere onto this window">
             Open a file (STL / 3MF / SVG / SCAD / photo)

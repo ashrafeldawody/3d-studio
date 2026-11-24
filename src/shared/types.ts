@@ -25,6 +25,26 @@ export interface MeshStats {
   nonManifoldEdges: number
 }
 
+export type PrintIssueKind = 'floating' | 'bedContact' | 'overhang' | 'thinWall' | 'tallNarrow'
+
+export interface PrintIssue {
+  kind: PrintIssueKind
+  severity: 'warning' | 'note'
+  text: string
+  at?: Vector3
+}
+
+export interface PrintCheck {
+  bedContactMm2: number
+  overhangMm2: number
+  overhangAt: Vector3 | null
+  floatingPieces: number
+  thinnestWallMm: number | null
+  thinWallAt: Vector3 | null
+  heightToBaseRatio: number
+  issues: PrintIssue[]
+}
+
 export interface ColorPart {
   color: string
   stl: Uint8Array
@@ -35,6 +55,7 @@ export interface RenderResult {
   stl?: Uint8Array
   parts?: ColorPart[]
   stats?: MeshStats
+  check?: PrintCheck
   log: string
   errors: RenderMessage[]
   warnings: RenderMessage[]

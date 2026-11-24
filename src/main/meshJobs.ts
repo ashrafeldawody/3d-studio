@@ -37,6 +37,7 @@ function run<T>(job: MeshJob): Promise<T> {
   })
 }
 
-export const finalizeMesh = (passes: { color: string; path: string }[]): Promise<FinalizedMesh | null> => run({ kind: 'finalize', passes })
+export const finalizeMesh = (passes: { color: string; path: string }[], checkPrint: boolean): Promise<FinalizedMesh | null> =>
+  run({ kind: 'finalize', passes, checkPrint })
 
 export const mergeStls = (stls: Uint8Array[]): Promise<Uint8Array> => run({ kind: 'merge', stls })

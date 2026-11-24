@@ -462,6 +462,10 @@ function registerIpc(): void {
 
   ipcMain.handle('project:quickCreate', (_event, name: string) => openProject(createDraft(draftsRoot(), name, '')))
 
+  ipcMain.handle('project:createFromTemplate', (_event, payload: { name: string; code: string }) =>
+    openProject(createDraft(draftsRoot(), payload.name, payload.code))
+  )
+
   ipcMain.handle('project:undo', () => {
     const dir = requireProject()
     const target = undoTarget(dir)

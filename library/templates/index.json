@@ -1,0 +1,72 @@
+[
+  {
+    "id": "box-with-lid",
+    "title": "Box with lid",
+    "summary": "A storage box with a lid that presses on and stays put.",
+    "file": "box-with-lid.scad",
+    "image": "box-with-lid.png"
+  },
+  {
+    "id": "phone-stand",
+    "title": "Phone stand",
+    "summary": "Holds your phone upright with room for the charging cable.",
+    "file": "phone-stand.scad",
+    "image": "phone-stand.png"
+  },
+  {
+    "id": "wall-hook",
+    "title": "Wall hook",
+    "summary": "A strong hook that screws to the wall with two screws.",
+    "file": "wall-hook.scad",
+    "image": "wall-hook.png"
+  },
+  {
+    "id": "name-tag",
+    "title": "Name tag",
+    "summary": "A tag with raised letters in a second colour and a hole for a ring.",
+    "file": "name-tag.scad",
+    "image": "name-tag.png"
+  },
+  {
+    "id": "drawer-tray",
+    "title": "Drawer tray",
+    "summary": "A tray with as many compartments as you need for small things.",
+    "file": "drawer-tray.scad",
+    "image": "drawer-tray.png"
+  },
+  {
+    "id": "cable-clip",
+    "title": "Cable clip",
+    "summary": "Keeps a row of cables tidy on the edge of your desk.",
+    "file": "cable-clip.scad",
+    "image": "cable-clip.png"
+  },
+  {
+    "id": "knob",
+    "title": "Knob",
+    "summary": "A replacement knob with a grip for a D-shaped shaft.",
+    "file": "knob.scad",
+    "image": "knob.png"
+  },
+  {
+    "id": "headphone-hook",
+    "title": "Headphone hook",
+    "summary": "Clamps onto the edge of a desk and holds your headphones underneath.",
+    "file": "headphone-hook.scad",
+    "image": "headphone-hook.png"
+  },
+  {
+    "id": "plant-pot",
+    "title": "Plant pot",
+    "summary": "A pot with drainage holes and a matching saucer.",
+    "file": "plant-pot.scad",
+    "image": "plant-pot.png"
+  },
+  {
+    "id": "shelf-bracket",
+    "title": "Shelf bracket",
+    "summary": "A sturdy corner bracket that screws to the wall and the shelf.",
+    "file": "shelf-bracket.scad",
+    "image": "shelf-bracket.png"
+  }
+]

@@ -18,8 +18,9 @@ import {
   sceneObjects
 } from '@shared/scad'
 import { plateFitProblem } from '@shared/printers'
+import { printFixRequest } from '@shared/printability'
 import { PaintRule, PaintedTriangle, paintColors } from '@shared/paint'
-import type { ChatAttachments, ChatMessage, ColorPart, RenderedObject, SlicerApp, Vector3, HistoryEntry, MenuCommand, MeshStats, Operation, PlateSize, ProjectState, RenderMessage, Settings } from '@shared/types'
+import type { ChatAttachments, ChatMessage, ColorPart, RenderedObject, SlicerApp, Vector3, HistoryEntry, MenuCommand, MeshStats, Operation, PlateSize, PrintCheck, PrintIssue, ProjectState, RenderMessage, Settings } from '@shared/types'
 import { SLICER_APP_LABEL } from '@shared/types'
 import { useAiActivity } from './components/AiActivity'
 import { ChatPanel } from './components/ChatPanel'
@@ -31,6 +32,7 @@ import { prepareImage } from './lib/images'
 import { SettingsDialog } from './components/SettingsDialog'
 import { SlicerDialog } from './components/SlicerDialog'
 import { ProjectPanel } from './components/ProjectPanel'
+import { PrintCheckBadge } from './components/PrintCheck'
 import { PartAction, Viewer } from './components/Viewer'
 import { ShapeKind } from './lib/shapes'
 import { Welcome } from './components/Welcome'
@@ -58,6 +60,7 @@ export function App() {
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const [model, setModel] = useState<ColorPart[] | null>(null)
   const [stats, setStats] = useState<MeshStats | null>(null)
+  const [check, setCheck] = useState<PrintCheck | null>(null)
   const [errors, setErrors] = useState<RenderMessage[]>([])
   const [warnings, setWarnings] = useState<RenderMessage[]>([])
   const [renderInfo, setRenderInfo] = useState('')
@@ -114,10 +117,12 @@ export function App() {
       setPaintRules(await window.studio.project.paintRules())
       setModel(result.parts ?? [{ color: '', stl: result.stl }])
       setStats(result.stats ?? null)
+      setCheck(result.check ?? null)
       setRenderInfo(`Rendered in ${(result.durationMs / 1000).toFixed(1)} s`)
     } else if (result.ok || result.errors.every((error) => /model is empty|nothing is drawn/i.test(error.text))) {
       setModel(null)
       setStats(null)
+      setCheck(null)
       setErrors([])
       setRenderInfo('')
     } else {
@@ -141,6 +146,7 @@ export function App() {
       setAttachments(EMPTY_ATTACHMENTS)
       setModel(null)
       setStats(null)
+      setCheck(null)
       setErrors([])
       setWarnings([])
       setMessages(await window.studio.ai.messages())
@@ -241,6 +247,7 @@ export function App() {
     if (drawable) return
     setModel(null)
     setStats(null)
+    setCheck(null)
     setErrors([])
     setWarnings([])
     setRenderInfo('')
@@ -402,6 +409,10 @@ export function App() {
     return prepareImage('Annotated view from the user (numbered pins and red marks show what they mean)', instance.snapshot())
   }
 
+  const fixPrintIssues = (issues: PrintIssue[]): Promise<void> => sendChat(printFixRequest(issues))
+
+  const showSpot = (at: Vector3): void => viewer.current?.markSpot(at)
+
   const quickAction = async (prompt: string): Promise<void> => {
     const view = await annotatedView()
     await sendChat(prompt, { images: [...attachments.images, ...(view ? [view] : [])], pins: attachments.pins })
@@ -445,6 +456,14 @@ export function App() {
       const opened = await window.studio.project.quickCreate(name)
       await openProject(opened)
       await window.studio.ai.send({ prompt, ops: [], part: '', code: opened.code, attachments: startAttachments })
+    } catch (error) {
+      toast((error as Error).message, 'error')
+    }
+  }
+
+  const startFromTemplate = async (name: string, templateCode: string): Promise<void> => {
+    try {
+      await openProject(await window.studio.project.createFromTemplate({ name, code: templateCode }))
     } catch (error) {
       toast((error as Error).message, 'error')
     }
@@ -554,6 +573,7 @@ export function App() {
         <Welcome
           recent={settings.recentProjects}
           onStart={startFromPrompt}
+          onStartFromTemplate={startFromTemplate}
           onCreateEmpty={async () => openProject(await window.studio.project.create())}
           onOpen={async () => openProject(await window.studio.project.open())}
           onImport={importModels}
@@ -619,6 +639,9 @@ export function App() {
       onPlateChange={setPlate}
       onMakeDefault={() => updateSettings({ bedX: effectivePlate.x, bedY: effectivePlate.y, bedZ: effectivePlate.z, printerName: effectivePlate.printer })}
       stats={stats}
+      check={check}
+      onFixPrintIssues={fixPrintIssues}
+      onShowSpot={showSpot}
       rendering={rendering}
       fitProblem={fitProblem}
       colors={modelColors}
@@ -805,6 +828,7 @@ export function App() {
               toast('View attached to the chat')
             }}
           />
+          {simple && model && check && !busy && <PrintCheckBadge check={check} onFix={fixPrintIssues} onShow={showSpot} />}
           {simple && errors.length > 0 && !busy && code.trim() !== '' && (
             <div className="viewer-problem">
               The model has a problem: {errors[0].text}

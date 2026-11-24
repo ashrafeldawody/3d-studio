@@ -1007,7 +1007,7 @@ textarea {
 
 .param-row {
   display: grid;
-  grid-template-columns: 1fr 1.2fr 84px;
+  grid-template-columns: 1fr 1.2fr 106px;
   align-items: center;
   gap: 8px;
   padding: 3px 0;
@@ -1035,6 +1035,21 @@ textarea {
 
 .param-number {
   width: 84px;
+}
+
+.param-row .param-value {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: visible;
+}
+
+.param-row .param-unit {
+  flex: none;
+  width: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: visible;
 }
 
 .composer-attachments {
@@ -1938,4 +1953,207 @@ button.big {
 
 .paint-bar input[type='range'] {
   width: 90px;
+}
+
+.print-check {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.print-check-ok {
+  color: var(--ok);
+}
+
+.print-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.print-check-list > button {
+  align-self: flex-start;
+}
+
+.print-check-issue {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 7px 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--muted);
+  border-radius: 6px;
+}
+
+.print-check-issue.warning {
+  border-left-color: var(--warning);
+}
+
+.print-check-mark {
+  flex: none;
+  width: 16px;
+  text-align: center;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.print-check-issue.warning .print-check-mark {
+  color: var(--warning);
+}
+
+.print-check-body {
+  min-width: 0;
+}
+
+.print-check-text.can-show {
+  cursor: pointer;
+}
+
+.print-check-text.can-show:hover {
+  text-decoration: underline dotted;
+}
+
+.print-check-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 3px;
+}
+
+.print-check-actions:empty {
+  display: none;
+}
+
+.print-check-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(360px, calc(100% - 20px));
+}
+
+.print-check-toggle {
+  background: rgba(28, 31, 36, 0.85);
+  border-color: var(--warning);
+  color: var(--warning);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  backdrop-filter: blur(6px);
+}
+
+.print-check-popup {
+  background: rgba(28, 31, 36, 0.96);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.template-gallery {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.template-gallery-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.template-gallery-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
+  text-align: left;
+  border-radius: 10px;
+  background: var(--panel-2);
+  transition: border-color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.template-card:hover:not(:disabled),
+.template-card:focus-visible {
+  border-color: var(--accent);
+  background: var(--panel-2);
+  transform: translateY(-2px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  outline: none;
+}
+
+.template-card:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+
+.template-card.opening {
+  border-color: var(--accent);
+}
+
+.template-card-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.template-card-title {
+  padding: 9px 11px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.template-card-summary {
+  padding: 3px 11px 11px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.welcome {
+  place-items: start center;
+  padding: 28px 24px;
+  overflow-y: auto;
+}
+
+.welcome-card {
+  width: min(1040px, 100%);
+  margin: auto 0;
+}
+
+.welcome-card .ideas {
+  margin-top: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .template-card {
+    transition: none;
+  }
+
+  .template-card:hover:not(:disabled),
+  .template-card:focus-visible {
+    transform: none;
+  }
 }

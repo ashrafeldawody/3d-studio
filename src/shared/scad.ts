@@ -81,11 +81,14 @@ export function splitTopLevel(source: string): Statement[] {
           }
         }
       }
-      if (char === ';' && depth === 0) finished = true
+      if (char === ';' && depth === 0) {
+        const next = skipTrivia(source, index + 1)
+        finished = !/^else\b/.test(source.slice(next, next + 5))
+      }
       index++
     }
     const text = source.slice(start, index).trim()
-    if (text) statements.push({ kind: classify(text), text, start, end: index, startLine: lineAt(source, start) })
+    if (text && text !== ';') statements.push({ kind: classify(text), text, start, end: index, startLine: lineAt(source, start) })
     position = skipTrivia(source, index)
   }
   return statements
@@ -265,6 +268,14 @@ export function bakeOperations(source: string, operations: Operation[]): string 
 
 const PARAMETER_PATTERN = /^([A-Za-z_]\w*)\s*=\s*(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|-?\.\d+|true|false|"(?:[^"\\]|\\.)*")\s*;$/i
 
+function readStringLiteral(literal: string): string {
+  try {
+    return JSON.parse(literal) as string
+  } catch {
+    return literal.slice(1, -1)
+  }
+}
+
 export function findParameters(source: string): ModelParameter[] {
   const parameters: ModelParameter[] = []
   const seen = new Set<string>()
@@ -274,7 +285,7 @@ export function findParameters(source: string): ModelParameter[] {
     if (!match || match[1].startsWith('$')) continue
     const raw = match[2]
     const kind: ModelParameter['kind'] = raw === 'true' || raw === 'false' ? 'boolean' : raw.startsWith('"') ? 'string' : 'number'
-    const value = kind === 'boolean' ? raw === 'true' : kind === 'string' ? raw.slice(1, -1) : Number(raw)
+    const value = kind === 'boolean' ? raw === 'true' : kind === 'string' ? readStringLiteral(raw) : Number(raw)
     const valueOffset = statement.start + statement.text.lastIndexOf(raw)
     const parameter: ModelParameter = { name: match[1], kind, value, start: valueOffset, end: valueOffset + raw.length, line: statement.startLine }
     if (seen.has(parameter.name)) {
@@ -291,6 +302,44 @@ export function findParameters(source: string): ModelParameter[] {
 export function setParameter(source: string, parameter: ModelParameter, value: number | boolean | string): string {
   const literal = typeof value === 'string' ? JSON.stringify(value) : typeof value === 'number' ? formatNumber(value) : String(value)
   return source.slice(0, parameter.start) + literal + source.slice(parameter.end)
+}
+
+export interface ParameterStyle {
+  unit: 'mm' | '°' | '%' | ''
+  min: number
+  max: number
+  step: number
+}
+
+const ANGLE_NAME = /(^angle|_angle|_deg|_degrees)$/
+const COUNT_NAME = /(^count|_count|_number|_rows|_columns|_cols|_teeth|_sides|_segments|_copies)$/
+const PERCENT_NAME = /_percent$/
+
+function decimalPlaces(value: number): number {
+  const text = String(value)
+  return text.includes('.') ? text.split('.')[1].length : 0
+}
+
+const roundToStep = (value: number, step: number): number => Math.round(value / step) * step
+
+function lengthRange(value: number): { min: number; max: number; step: number } {
+  const places = decimalPlaces(value)
+  const step = places === 0 ? (Math.abs(value) >= 20 ? 1 : 0.5) : 10 ** -Math.min(places, 2)
+  if (value === 0) return { min: -10, max: 10, step: 0.1 }
+  const span = Math.max(Math.abs(value) * 2, 1)
+  return value > 0
+    ? { min: 0, max: roundToStep(value + span, step), step }
+    : { min: roundToStep(value - span, step), max: roundToStep(-value + span, step), step }
+}
+
+export function parameterStyle(name: string, value: number): ParameterStyle {
+  if (ANGLE_NAME.test(name)) {
+    const max = value >= 0 && value <= 90 ? 90 : Math.abs(value) <= 180 ? 180 : 360
+    return { unit: '°', min: value < 0 ? -180 : 0, max, step: 1 }
+  }
+  if (COUNT_NAME.test(name)) return { unit: '', min: value < 1 ? 0 : 1, max: Math.max(10, Math.round(value * 3)), step: 1 }
+  if (PERCENT_NAME.test(name)) return { unit: '%', min: 0, max: 100, step: 1 }
+  return { unit: 'mm', ...lengthRange(value) }
 }
 
 export interface SceneObject {

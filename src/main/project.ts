@@ -1,6 +1,7 @@
 import { FSWatcher, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, watch, writeFileSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
 import { findParts } from '@shared/scad'
+import { HARDWARE_LIBRARY, HARDWARE_LIBRARY_PATH } from '@shared/library'
 import type { ChatMessage, CliAgent, HistoryEntry, PlateSize, ProjectMeta, ProjectState, VectorArtwork } from '@shared/types'
 import { PaintRule, PaintedTriangle, parsePaintRules } from '@shared/paint'
 import { read3mf, readStl, safeName, writeBinaryStl } from './mesh'
@@ -44,6 +45,18 @@ function ensureLayout(dir: string): void {
   mkdirSync(assetsDir(dir), { recursive: true })
   const gitignore = join(studioDir(dir), '.gitignore')
   if (!existsSync(gitignore)) writeFileSync(gitignore, '*.stl\nview.png\nattachments/\n')
+  ensureHardwareLibrary(dir)
+}
+
+function ensureHardwareLibrary(dir: string): void {
+  const file = join(dir, HARDWARE_LIBRARY_PATH)
+  try {
+    if (existsSync(file) && readFileSync(file, 'utf8') === HARDWARE_LIBRARY) return
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, HARDWARE_LIBRARY)
+  } catch {
+    return
+  }
 }
 
 export function isProject(dir: string): boolean {

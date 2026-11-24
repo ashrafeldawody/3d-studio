@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { basename, extname, join, relative as relativePath } from 'path'
 import type { ChatAttachments, ChatEvent, ChatFile, ChatImage, ChatMessage, ChatPin, Operation, RenderResult, ViewName } from '@shared/types'
 import { imageFileName, outlineRequest } from '@shared/chat'
-import { cachedPreviewColors, describePreviewColors, renderModel, summariseRender } from '../openscad'
+import { cachedPreviewColors, describePreviewColors, describePreviewPrintCheck, renderModel, summariseRender } from '../openscad'
 import { OUTLINE_MODEL_MB, traceOutline } from '../outline'
 import { importArtwork, importMeshFile, loadChat, readCode, saveChat, snapshot, studioDir, writeCode } from '../project'
 import { loadSettings } from '../settings'
@@ -82,8 +82,9 @@ export async function sendChat(
       const view = await host.captureView('iso')
       if (view) labelled.push({ label: 'Current preview (3D view)', dataUrl: view })
     }
-    const previewColors = describePreviewColors(cachedPreviewColors({ dir: request.dir, code: startCode, ops: request.ops, part: request.part }))
-    let prompt = [fullPrompt, ...artworkNotes, fileNotes, previewColors].filter(Boolean).join('\n\n')
+    const preview = { dir: request.dir, code: startCode, ops: request.ops, part: request.part }
+    const previewColors = describePreviewColors(cachedPreviewColors(preview))
+    let prompt = [fullPrompt, ...artworkNotes, fileNotes, previewColors, describePreviewPrintCheck(preview)].filter(Boolean).join('\n\n')
     const outlined = new Set<string>()
     let first = true
     let fixes = 0
