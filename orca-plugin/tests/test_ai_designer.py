@@ -194,6 +194,39 @@ class TextTests(unittest.TestCase):
         self.assertIsNone(designer.decode_data_url("not a data url"))
 
 
+class OpenscadDownloadTests(unittest.TestCase):
+    INDEX = "/**/\nsetSnapshotFileInfo('WIN64_ZIP_SNAPSHOT', 'OpenSCAD-2026.10.05', '63 MB', 'https://files.openscad.org/snapshots/OpenSCAD-2026.10.05-x86-64.zip');\nsetSnapshotFileInfo('WIN64_INSTALLER_SNAPSHOT', 'OpenSCAD-2026.10.05', '43 MB', 'https://files.openscad.org/snapshots/OpenSCAD-2026.10.05-x86-64-Installer.exe');\n"
+
+    def test_snapshot_index_gives_the_zip_never_the_installer(self):
+        url = designer.snapshot_zip_url(self.INDEX)
+        self.assertEqual(url, "https://files.openscad.org/snapshots/OpenSCAD-2026.10.05-x86-64.zip")
+        self.assertEqual(designer.openscad_version(url), "2026.10.05")
+        self.assertEqual(designer.openscad_version(designer.OPENSCAD_STABLE_ZIP), "2021.01")
+
+    def test_other_hosts_and_garbage_are_rejected(self):
+        self.assertIsNone(designer.snapshot_zip_url(self.INDEX.replace("files.openscad.org/snapshots", "example.com/snapshots")))
+        self.assertIsNone(designer.snapshot_zip_url("<html>not found</html>"))
+
+    def test_extracted_copy_is_found_and_unsafe_paths_refused(self):
+        root = STORAGE / "download-test"
+        tools = root / "tools" / "openscad"
+        tools.mkdir(parents=True, exist_ok=True)
+        good = tools / "good.zip"
+        with designer.zipfile.ZipFile(good, "w") as archive:
+            archive.writestr("OpenSCAD-2026.10.05-x86-64/openscad.com", b"binary")
+            archive.writestr("OpenSCAD-2026.10.05-x86-64/libraries/readme.txt", b"text")
+        designer.extract_archive(good, tools / "2026.10.05")
+        found = designer.downloaded_openscad(root)
+        self.assertEqual(Path(found[0]).name, "openscad.com")
+        self.assertEqual(designer.detect_openscad([root]), str(found[0]))
+        bad = tools / "bad.zip"
+        with designer.zipfile.ZipFile(bad, "w") as archive:
+            archive.writestr("../../escaped.txt", b"no")
+        with self.assertRaises(OSError):
+            designer.extract_archive(bad, tools / "bad")
+        self.assertFalse((root / "tools" / "escaped.txt").exists())
+
+
 class AgentEventTests(unittest.TestCase):
     def collect(self, handler, events):
         said = []

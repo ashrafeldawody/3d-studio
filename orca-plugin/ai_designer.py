@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -42,6 +43,8 @@ AGENT_TOOLS = "Read,Edit,MultiEdit,Write,Glob,Grep"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 MODEL_SUFFIXES = {".stl", ".3mf", ".svg", ".dxf", ".obj", ".off", ".amf"}
 MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024
+OPENSCAD_SNAPSHOT_INDEX = "https://files.openscad.org/snapshots/.snapshot_win64.js"
+OPENSCAD_STABLE_ZIP = "https://files.openscad.org/OpenSCAD-2021.01-x86-64.zip"
 PROVIDER_NAMES = {"claude": "Claude Code", "codex": "Codex CLI", "grok": "Grok CLI", "agy": "Antigravity CLI"}
 PROVIDER_ORDER = ["claude", "codex", "grok", "agy"]
 EFFORTS = {
@@ -206,6 +209,67 @@ def detect_openscad(extra_roots=()):
     elif sys.platform == "darwin":
         candidates += ["/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD"]
     return first_existing(candidates, "openscad")
+
+
+def snapshot_zip_url(index_text):
+    match = re.search(r"'WIN64_ZIP_SNAPSHOT'\s*,\s*'[^']*'\s*,\s*'[^']*'\s*,\s*'(https://files\.openscad\.org/snapshots/OpenSCAD-[\w.\-]+\.zip)'", index_text)
+    return match[1] if match else None
+
+
+def openscad_zip_url():
+    try:
+        with urllib.request.urlopen(OPENSCAD_SNAPSHOT_INDEX, timeout=20) as response:
+            return snapshot_zip_url(response.read().decode("utf-8", errors="replace")) or OPENSCAD_STABLE_ZIP
+    except OSError:
+        return OPENSCAD_STABLE_ZIP
+
+
+def openscad_version(url):
+    match = re.search(r"OpenSCAD-(\d[\d.]*\d)", url)
+    return match[1] if match else "download"
+
+
+def extract_archive(archive_path, target):
+    target.mkdir(parents=True, exist_ok=True)
+    root = target.resolve()
+    with zipfile.ZipFile(archive_path) as archive:
+        for member in archive.infolist():
+            destination = (root / member.filename).resolve()
+            if root != destination and root not in destination.parents:
+                raise OSError(f"The download contains an unexpected path: {member.filename}")
+        archive.extractall(root)
+
+
+def download_openscad(root, report, should_stop):
+    url = openscad_zip_url()
+    tools = Path(root) / "tools" / "openscad"
+    target = tools / openscad_version(url)
+    tools.mkdir(parents=True, exist_ok=True)
+    archive_path = tools / "download.zip"
+    with urllib.request.urlopen(url, timeout=60) as response, open(archive_path, "wb") as archive:
+        total = int(response.headers.get("Content-Length") or 0)
+        received = 0
+        shown = -1
+        while True:
+            if should_stop():
+                raise OSError("The download was stopped.")
+            block = response.read(1 << 18)
+            if not block:
+                break
+            archive.write(block)
+            received += len(block)
+            percent = int(received * 100 / total) if total else 0
+            if percent != shown:
+                shown = percent
+                report(percent)
+    if total and received != total:
+        raise OSError("The download was cut short. Check the internet connection and try again.")
+    extract_archive(archive_path, target)
+    archive_path.unlink(missing_ok=True)
+    found = downloaded_openscad(root)
+    if not found:
+        raise OSError("The download did not contain OpenSCAD.")
+    return str(found[0])
 
 
 def detect_agent(provider):
@@ -1493,6 +1557,7 @@ class Session:
         self.process = None
         self.stopping = False
         self.templates = None
+        self.asked_for_openscad = False
         self.reset_design()
 
     def reset_design(self):
@@ -1738,6 +1803,7 @@ class Session:
             "providers": [{"id": provider, "label": PROVIDER_NAMES[provider], "found": is_available(settings[f"{provider}_path"])} for provider in PROVIDER_ORDER],
             "provider": self.provider(settings),
             "openscad": is_available(settings["openscad_path"]),
+            "can_get_openscad": sys.platform == "win32",
         }
 
     def post_state(self):
@@ -1810,6 +1876,9 @@ class Session:
             self.find_placed_object()
             self.post_state()
             self.post_templates()
+            if not self.asked_for_openscad:
+                self.asked_for_openscad = True
+                self.get_openscad()
         elif command == "stop":
             self.stop()
         elif command == "image":
@@ -1821,6 +1890,8 @@ class Session:
             self.post_objects()
         elif command == "open_folder":
             self.open_folder()
+        elif command == "get_openscad":
+            self.get_openscad()
         elif self.busy:
             return
         elif command == "send":
@@ -1850,6 +1921,20 @@ class Session:
             self.adopt_object(message.get("id"))
         elif command == "export":
             self.run_job("Packing the design", self.export_bundle)
+
+    def get_openscad(self):
+        if sys.platform != "win32" or is_available(self.settings()["openscad_path"]):
+            return
+        root = self.storage()
+        waiting = "Getting OpenSCAD, the free program that draws your design…"
+
+        def fetch():
+            try:
+                download_openscad(root, lambda percent: self.set_status(f"{waiting} {percent}%"), self.should_stop)
+            except Exception as error:
+                self.add_message("error", f"Could not get OpenSCAD automatically: {error}\nYou can install it yourself from openscad.org/downloads.html.")
+
+        self.run_job(waiting, fetch)
 
     def design_folder(self, design_id):
         return next((folder for folder in self.design_folders() if folder.name == design_id), None)
