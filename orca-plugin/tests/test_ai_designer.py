@@ -257,7 +257,10 @@ class SessionTests(unittest.TestCase):
         self.session.templates = [{"id": "plate", "title": "Test plate", "summary": "", "image": "", "code": "width = 40;\nwith_hole = false;\ndifference() { cube([width, 20, 3]); if (with_hole) translate([10, 10, -1]) cylinder(d = 6, h = 5); }\n"}]
 
     def last_state(self):
-        return [post for post in self.session.panel.posts if post.get("type") == "state"][-1]
+        return self.last_state_of(self.session)
+
+    def last_state_of(self, session):
+        return [post for post in session.panel.posts if post.get("type") == "state"][-1]
 
     def test_template_sliders_undo_and_redo(self):
         self.session.on_message({"command": "template", "id": "plate"})
@@ -314,7 +317,8 @@ class SessionTests(unittest.TestCase):
         state = self.last_state()
         self.assertEqual(state["design"]["title"], "bracket")
         self.assertEqual(state["preview"]["size"], "30 × 20 × 10 mm")
-        self.assertEqual(self.session.object_ids, [object_id])
+        self.assertEqual([link["id"] for link in self.session.links], [object_id])
+        self.assertTrue(state["preview"]["placed"])
         self.assertNotIn("replace_object", [call[0] for call in PLATER.calls])
         self.assertIn('import("assets/bracket.stl");', self.session.read_code())
         self.assertIn("started as the user's own object", self.session.model_note())
@@ -340,14 +344,81 @@ class SessionTests(unittest.TestCase):
     def test_state_survives_a_restart(self):
         self.session.on_message({"command": "template", "id": "plate"})
         wait_until_idle(self.session)
-        placed = list(self.session.object_ids)
+        placed = self.session.links[-1]["id"]
         fresh = designer.Session()
         fresh.open_panel()
         fresh.on_message({"command": "ready"})
         self.assertEqual(fresh.title, "Test plate")
         self.assertEqual(len(fresh.versions), 1)
-        plater = designer.direct_plater()
-        self.assertEqual(fresh.linked_objects(plater), placed)
+        self.assertEqual([link["id"] for link in fresh.links], [placed])
+        self.assertTrue(self.last_state_of(fresh)["preview"]["placed"])
+
+    def test_restart_does_not_claim_a_different_object_with_the_same_name(self):
+        self.session.on_message({"command": "template", "id": "plate"})
+        wait_until_idle(self.session)
+        name = self.session.plate_name
+        PLATER.objects.clear()
+        PLATER.add(name, (90.0, 90.0, 5.0))
+        fresh = designer.Session()
+        fresh.open_panel()
+        fresh.on_message({"command": "ready"})
+        self.assertEqual(fresh.links, [])
+        self.assertFalse(self.last_state_of(fresh)["preview"]["placed"])
+
+    def test_orca_undo_brings_back_an_older_object_and_the_panel_follows(self):
+        self.session.on_message({"command": "template", "id": "plate"})
+        wait_until_idle(self.session)
+        first = dict(PLATER.objects[self.session.links[-1]["id"]])
+        self.session.on_message({"command": "set_param", "name": "width", "value": 60})
+        wait_until_idle(self.session)
+        PLATER.objects.clear()
+        PLATER.objects[first["id"]] = first
+        self.session.post_state()
+        self.assertFalse(self.last_state()["preview"]["placed"])
+        self.session.on_message({"command": "add_to_plate"})
+        wait_until_idle(self.session)
+        replace = PLATER.calls[-1]
+        self.assertEqual(replace[:2], ("replace_object", first["id"]))
+        self.assertAlmostEqual(replace[4][0], 10.0, places=3)
+        self.assertEqual(len(PLATER.objects), 1)
+        self.assertTrue(self.last_state()["preview"]["placed"])
+
+    def test_design_ids_cannot_leave_the_designs_folder(self):
+        self.session.on_message({"command": "template", "id": "plate"})
+        wait_until_idle(self.session)
+        (designer.SESSION.storage() / "chat.json").write_text("{}", encoding="utf-8")
+        before = self.session.folder
+        self.session.on_message({"command": "delete_design", "id": ".."})
+        self.session.on_message({"command": "open_design", "id": ".."})
+        self.assertTrue(designer.SESSION.storage().is_dir())
+        self.assertTrue(before.is_dir())
+        self.assertEqual(self.session.folder, before)
+        (designer.SESSION.storage() / "chat.json").unlink()
+
+    def test_bad_settings_are_ignored(self):
+        self.session.on_message({"command": "settings", "values": 5})
+        self.session.on_message({"command": "settings", "values": {"provider": {"x": 1}, "fit_clearance": "wide", "claude_effort": "extreme", "instructions": 3}})
+        self.assertEqual(self.session.stored_settings(), {})
+        self.session.on_message({"command": "settings", "values": {"provider": "codex", "fit_clearance": 7, "codex_model": "m"}})
+        self.assertEqual(self.session.stored_settings(), {"provider": "codex", "fit_clearance": 1.0, "codex_model": "m"})
+        self.assertEqual(self.last_state()["provider"], "codex")
+        (designer.SESSION.storage() / "settings.json").unlink()
+
+    def test_side_view_is_drawn_from_the_requested_version(self):
+        self.session.on_message({"command": "template", "id": "plate"})
+        wait_until_idle(self.session)
+        first = self.session.versions[0]["revision"]
+        self.session.on_message({"command": "set_param", "name": "width", "value": 60})
+        wait_until_idle(self.session)
+        self.session.on_message({"command": "image", "revision": first, "view": "top"})
+        key = f"{self.session.folder.name}:{first}:top"
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not any(post.get("key") == key for post in self.session.panel.posts):
+            time.sleep(0.1)
+        image = next(post for post in self.session.panel.posts if post.get("key") == key)
+        self.assertTrue(image["data"].startswith("data:image/png;base64,"))
+        self.assertEqual(list(self.session.folder.glob(".view-*")), [])
+        self.assertEqual(self.last_state()["revisions"], [version["revision"] for version in self.session.versions])
 
     def test_two_new_designs_never_share_a_folder(self):
         first = self.session.folder

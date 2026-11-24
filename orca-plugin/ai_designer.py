@@ -914,11 +914,11 @@ def openscad_missing(openscad):
     return render_failure(f'OpenSCAD was not found at "{openscad}". It is the free program that turns the design into a 3D shape. Install it from openscad.org, or set its path in the plugin Config tab.')
 
 
-def render_picture(openscad, folder, target, view, theme, should_stop, log_name):
+def render_picture(openscad, folder, target, view, theme, should_stop, log_name, source=SCAD_NAME):
     args = [openscad]
     if is_modern_openscad(openscad):
         args += ["--backend=manifold"]
-    args += ["-o", str(target), "--render", "--imgsize=900,675", f"--camera={VIEW_CAMERAS[view]}", "--viewall", "--autocenter", f"--colorscheme={COLOR_SCHEMES.get(theme, COLOR_SCHEMES['dark'])}", SCAD_NAME]
+    args += ["-o", str(target), "--render", "--imgsize=900,675", f"--camera={VIEW_CAMERAS[view]}", "--viewall", "--autocenter", f"--colorscheme={COLOR_SCHEMES.get(theme, COLOR_SCHEMES['dark'])}", source]
     target.unlink(missing_ok=True)
     try:
         run_openscad(args, folder, target, folder / "out" / log_name, 300, should_stop)
@@ -1451,10 +1451,34 @@ def unique_path(folder, name):
     stem, suffix = Path(safe).stem or "file", Path(safe).suffix
     candidate = folder / safe
     counter = 2
-    while candidate.exists():
+    while os.path.lexists(candidate):
         candidate = folder / f"{stem}-{counter}{suffix}"
         counter += 1
     return candidate
+
+
+def write_new_file(folder, name, data):
+    folder.mkdir(exist_ok=True)
+    target = unique_path(folder, name)
+    with open(target, "xb") as handle:
+        handle.write(data)
+    return target
+
+
+def clean_settings(values):
+    cleaned = {}
+    if not isinstance(values, dict):
+        return cleaned
+    if values.get("provider") in ("auto", *PROVIDER_ORDER):
+        cleaned["provider"] = values["provider"]
+    for key in ("claude_model", "codex_model", "grok_model", "agy_model", "instructions"):
+        if isinstance(values.get(key), str):
+            cleaned[key] = values[key][:4000]
+    if values.get("claude_effort") in ("", "low", "medium", "high", "xhigh", "max"):
+        cleaned["claude_effort"] = values["claude_effort"]
+    if isinstance(values.get("fit_clearance"), (int, float)) and not isinstance(values.get("fit_clearance"), bool):
+        cleaned["fit_clearance"] = min(1.0, max(0.0, float(values["fit_clearance"])))
+    return cleaned
 
 
 class Session:
@@ -1478,7 +1502,7 @@ class Session:
         self.title = ""
         self.versions = []
         self.cursor = -1
-        self.object_ids = []
+        self.links = []
         self.plate_name = ""
         self.placed_revision = 0
         self.placed_center = [0.0, 0.0]
@@ -1516,10 +1540,9 @@ class Session:
 
     def stored_settings(self):
         try:
-            stored = json.loads((self.storage() / "settings.json").read_text(encoding="utf-8"))
+            return clean_settings(json.loads((self.storage() / "settings.json").read_text(encoding="utf-8")))
         except (OSError, ValueError):
             return {}
-        return stored if isinstance(stored, dict) else {}
 
     def settings(self):
         settings = dict(DEFAULT_SETTINGS)
@@ -1536,14 +1559,7 @@ class Session:
         return settings
 
     def save_settings(self, values):
-        stored = self.stored_settings()
-        for key in PANEL_SETTINGS:
-            if key in values:
-                stored[key] = values[key]
-        try:
-            stored["fit_clearance"] = min(1.0, max(0.0, float(stored.get("fit_clearance") or 0)))
-        except (TypeError, ValueError):
-            stored["fit_clearance"] = 0.0
+        stored = {**self.stored_settings(), **clean_settings(values)}
         self.storage().mkdir(parents=True, exist_ok=True)
         (self.storage() / "settings.json").write_text(json.dumps(stored, indent=2), encoding="utf-8")
 
@@ -1573,7 +1589,9 @@ class Session:
             "source": self.source,
             "slice": self.slice,
         }
-        self.chat_file().write_text(json.dumps(state), encoding="utf-8")
+        draft = self.folder / "chat.json.new"
+        draft.write_text(json.dumps(state), encoding="utf-8")
+        os.replace(draft, self.chat_file())
 
     def load_design(self, folder):
         self.reset_design()
@@ -1685,7 +1703,7 @@ class Session:
             "fits": version.get("fits", True),
             "check": version.get("check"),
             "colors": [color for color in version.get("colors", []) if color],
-            "placed": self.placed_revision == version["revision"] and bool(self.object_ids),
+            "placed": self.on_plate(version["revision"]),
             "has_image": (self.folder / "out" / f"preview-{version['revision']}.png").is_file(),
             "slice": self.slice["text"] if self.slice and self.slice.get("revision") == version["revision"] else "",
         }
@@ -1713,6 +1731,7 @@ class Session:
             "params": describe_parameters(self.read_code()) if self.folder else [],
             "can_undo": self.cursor > 0 or dirty,
             "can_redo": self.cursor < len(self.versions) - 1,
+            "revisions": [entry["revision"] for entry in self.versions],
             "designs": self.list_designs(),
             "host": self.host_abilities(),
             "settings": {key: settings[key] for key in PANEL_SETTINGS},
@@ -1742,6 +1761,8 @@ class Session:
 
     def track_process(self, process):
         self.process = process
+        if process is not None and self.stopping:
+            kill_tree(process)
 
     def should_stop(self):
         return self.stopping
@@ -1763,9 +1784,9 @@ class Session:
                 if self.stopping:
                     self.add_message("info", "Stopped.")
                 self.process = None
-                self.busy = False
                 self.status = ""
                 self.save()
+                self.busy = False
                 self.post_state()
 
         threading.Thread(target=guarded, daemon=True).start()
@@ -1786,6 +1807,7 @@ class Session:
         if command == "ready":
             self.theme = "light" if message.get("theme") == "light" else "dark"
             self.ensure_folder()
+            self.find_placed_object()
             self.post_state()
             self.post_templates()
         elif command == "stop":
@@ -1793,7 +1815,7 @@ class Session:
         elif command == "image":
             self.send_image(message.get("revision"), str(message.get("view") or "3d"))
         elif command == "settings":
-            self.save_settings(message.get("values") or {})
+            self.save_settings(message.get("values"))
             self.post_state()
         elif command == "objects":
             self.post_objects()
@@ -1829,15 +1851,19 @@ class Session:
         elif command == "export":
             self.run_job("Packing the design", self.export_bundle)
 
+    def design_folder(self, design_id):
+        return next((folder for folder in self.design_folders() if folder.name == design_id), None)
+
     def open_design(self, design_id):
-        folder = self.designs_root() / Path(design_id).name
-        if (folder / "chat.json").is_file():
+        folder = self.design_folder(design_id)
+        if folder is not None:
             self.load_design(folder)
+            self.find_placed_object()
         self.post_state()
 
     def delete_design(self, design_id):
-        folder = self.designs_root() / Path(design_id).name
-        if not (folder / "chat.json").is_file():
+        folder = self.design_folder(design_id)
+        if folder is None:
             return
         was_current = folder == self.folder
         shutil.rmtree(folder, ignore_errors=True)
@@ -1853,21 +1879,29 @@ class Session:
             revision = int(revision)
         except (TypeError, ValueError):
             return
-        key = f"{self.folder.name}:{revision}:{view}"
-        target = self.folder / "out" / (f"preview-{revision}.png" if view == "3d" else f"view-{revision}-{view}.png")
+        folder = self.folder
+        key = f"{folder.name}:{revision}:{view}"
+        target = folder / "out" / (f"preview-{revision}.png" if view == "3d" else f"view-{revision}-{view}.png")
         if target.is_file():
             self.post({"type": "image", "key": key, "data": image_data_url(target)})
             return
-        version = self.current_version()
-        if version is None or version["revision"] != revision or self.busy:
+        version = next((entry for entry in self.versions if entry["revision"] == revision), None)
+        code = self.version_code(version) if version is not None else None
+        if code is None:
             self.post({"type": "image", "key": key, "data": ""})
             return
-        folder = self.folder
         openscad = self.settings()["openscad_path"]
         theme = self.theme
 
         def render():
-            made = render_picture(openscad, folder, target, view, theme, lambda: False, f"view-{view}.log")
+            source = folder / f".view-{revision}-{view}.scad"
+            try:
+                source.write_text(code, encoding="utf-8")
+                made = render_picture(openscad, folder, target, view, theme, lambda: False, f"view-{view}.log", source.name)
+            except OSError:
+                made = None
+            finally:
+                source.unlink(missing_ok=True)
             self.post({"type": "image", "key": key, "data": image_data_url(made) if made else ""})
 
         threading.Thread(target=render, daemon=True).start()
@@ -1885,24 +1919,15 @@ class Session:
                 continue
             suffix = Path(name).suffix.lower()
             if suffix in IMAGE_SUFFIXES or str(entry.get("data", "")).startswith("data:image/") and suffix != ".svg":
-                folder = self.folder / "attachments"
-                folder.mkdir(exist_ok=True)
-                target = unique_path(folder, name if suffix in IMAGE_SUFFIXES else f"{Path(name).stem}.png")
-                target.write_bytes(data)
+                target = write_new_file(self.folder / "attachments", name if suffix in IMAGE_SUFFIXES else f"{Path(name).stem}.png", data)
                 kind = "the user's drawing on a picture of the model" if entry.get("sketch") else "picture from the user"
                 images.append({"label": f"Image {len(images) + 1} ({kind}): {name}", "path": f"attachments/{target.name}", "name": name})
             elif suffix in MODEL_SUFFIXES:
-                folder = self.folder / "assets"
-                folder.mkdir(exist_ok=True)
-                target = unique_path(folder, name)
-                target.write_bytes(data)
+                target = write_new_file(self.folder / "assets", name, data)
                 usage = f'linear_extrude(height) import("assets/{target.name}")' if suffix in (".svg", ".dxf") else f'import("assets/{target.name}")'
                 notes.append(f"- {name}: saved as assets/{target.name}. Use it with {usage} if it should become part of the design.")
             else:
-                folder = self.folder / "attachments"
-                folder.mkdir(exist_ok=True)
-                target = unique_path(folder, name)
-                target.write_bytes(data)
+                target = write_new_file(self.folder / "attachments", name, data)
                 notes.append(f"- {name}: saved as attachments/{target.name}. Open it with your file tools if it is relevant.")
         return images, ("The user shared these files:\n" + "\n".join(notes)) if notes else ""
 
@@ -2025,7 +2050,11 @@ class Session:
         self.versions = self.versions[: self.cursor + 1] + [version]
         self.cursor = len(self.versions) - 1
         self.slice = None
-        placed = self.place_on_plate(version)
+        try:
+            placed = self.place_on_plate(version)
+        except Exception as error:
+            placed = False
+            self.add_message("error", f"The design is ready but could not be put on the plate: {error}")
         self.add_message("version", label, revision=revision, size=size_text(size), placed=placed)
         if not version["fits"]:
             self.add_message("info", f"This is bigger than the print volume ({facts['bed'][0]:.0f} × {facts['bed'][1]:.0f} × {facts['height']:.0f} mm).\n[[option: Split it into pieces that fit and join together]]\n[[option: Make it smaller so it fits]]")
@@ -2035,17 +2064,46 @@ class Session:
         self.save()
         self.post_state()
 
-    def linked_objects(self, plater):
+    def remember_link(self, object_id, center, revision, baked=False):
+        kept = [link for link in self.links if link["id"] != object_id][-30:]
+        self.links = kept + [{"id": object_id, "center": list(center), "revision": revision, "baked": baked}]
+
+    def current_link(self, plater):
         if not hasattr(plater, "plate_objects"):
-            return list(self.object_ids)
+            return self.links[-1] if self.links else None
         objects = list(plater.plate_objects())
         present = {entry["id"] for entry in objects}
-        linked = [object_id for object_id in self.object_ids if object_id in present]
-        if not linked and self.may_relink and self.plate_name:
-            named = [entry["id"] for entry in objects if entry["name"] == self.plate_name]
-            linked = named if len(named) == 1 else []
+        link = next((entry for entry in reversed(self.links) if entry["id"] in present), None)
+        placed = next((version for version in self.versions if version["revision"] == self.placed_revision), None)
+        if link is None and self.may_relink and self.plate_name and placed is not None:
+            wanted = sorted(placed["size"])
+            same = [entry for entry in objects if entry["name"] == self.plate_name and all(abs(a - b) <= 0.6 for a, b in zip(sorted(entry["size"]), wanted))]
+            if len(same) == 1:
+                link = {"id": same[0]["id"], "center": list(self.placed_center), "revision": self.placed_revision, "baked": False}
         self.may_relink = False
-        return linked
+        return link
+
+    def find_placed_object(self):
+        plater = direct_plater()
+        if plater is None or self.links or not hasattr(plater, "plate_objects"):
+            return
+        try:
+            link = self.current_link(plater)
+        except Exception:
+            return
+        if link is not None:
+            self.links = [link]
+
+    def on_plate(self, revision):
+        if not self.links or self.links[-1]["revision"] != revision:
+            return False
+        plater = current_plater()
+        if plater is None or not hasattr(plater, "plate_objects"):
+            return True
+        try:
+            return any(entry["id"] == self.links[-1]["id"] for entry in plater.plate_objects())
+        except Exception:
+            return True
 
     def place_on_plate(self, version):
         plater = direct_plater()
@@ -2053,19 +2111,17 @@ class Session:
             return False
         target = str(self.plate_file(version))
         center = version.get("center") or [0.0, 0.0]
-        linked = self.linked_objects(plater)
-        if linked and hasattr(plater, "plate_objects"):
-            shift = [center[0] - self.placed_center[0], center[1] - self.placed_center[1]]
-            placed = list(plater.replace_object(linked[0], target, not self.adopted or self.placed_revision > 0, shift))
-        elif linked:
-            placed = list(plater.replace_object(linked[0], target))
+        link = self.current_link(plater)
+        if link is not None and hasattr(plater, "plate_objects"):
+            shift = [center[0] - link["center"][0], center[1] - link["center"][1]]
+            placed = list(plater.replace_object(link["id"], target, not link["baked"], shift))
+        elif link is not None:
+            placed = list(plater.replace_object(link["id"], target))
         else:
             placed = list(plater.import_model(target))
-        for leftover in linked[1:]:
-            plater.delete_object(leftover)
         if not placed:
             raise RuntimeError("OrcaSlicer could not load the model onto the plate.")
-        self.object_ids = placed
+        self.remember_link(placed[0], center, version["revision"])
         self.placed_center = list(center)
         self.placed_revision = version["revision"]
         if hasattr(plater, "plate_objects"):
@@ -2169,13 +2225,13 @@ class Session:
             return
 
         def restore():
+            self.place_on_plate(version)
             self.write_code(code)
             self.cursor = index
             self.slice = None
             preview = self.folder / "out" / f"preview-{version['revision']}.png"
             if preview.is_file():
                 shutil.copyfile(preview, self.folder / "preview.png")
-            self.place_on_plate(version)
             self.outside_change = "The user went back to a different version of the design."
             self.add_message("info", f"{verb} “{version['label']}” ({size_text(version['size'])}).")
 
@@ -2213,7 +2269,7 @@ class Session:
             self.post({"type": "objects", "objects": [], "supported": False})
             return
         objects = [
-            {"id": entry["id"], "name": entry["name"], "size": size_text(entry["size"]), "selected": entry["selected"], "painted": entry["painted"], "copies": entry["copies"], "mine": entry["id"] in self.object_ids}
+            {"id": entry["id"], "name": entry["name"], "size": size_text(entry["size"]), "selected": entry["selected"], "painted": entry["painted"], "copies": entry["copies"], "mine": bool(self.links) and entry["id"] == self.links[-1]["id"]}
             for entry in plater.plate_objects()
         ]
         self.post({"type": "objects", "objects": objects, "supported": True})
@@ -2247,11 +2303,12 @@ class Session:
             self.ensure_library()
             self.write_code(f'import("assets/{asset}");\n')
             self.source = {"name": chosen["name"], "file": f"assets/{asset}", "size": list(exported["size"])}
-            self.object_ids = [object_id]
+            self.revision += 1
+            self.links = [{"id": object_id, "center": [0.0, 0.0], "revision": self.revision, "baked": True}]
             self.plate_name = chosen["name"]
             self.adopted = True
             self.placed_center = [0.0, 0.0]
-            self.revision += 1
+            self.placed_revision = self.revision
             self.set_status("Looking at the object")
             rendered = render_design(settings["openscad_path"], self.folder, self.revision, self.theme, facts["nozzle"], self.should_stop)
             if self.stopping:
@@ -2281,7 +2338,9 @@ class Session:
                 if picture is not None:
                     shutil.copyfile(picture, self.folder / f"view-{view}.png")
             lost = " Colours painted on it in OrcaSlicer will be lost when it changes." if chosen["painted"] else ""
-            self.add_message("version", "As it is on the plate", revision=self.revision, size=size_text(size), placed=False)
+            if chosen.get("parts", 1) > 1:
+                lost += f" It has {chosen['parts']} parts or modifiers in OrcaSlicer; the first change turns them into one solid shape (Ctrl+Z in OrcaSlicer brings the original back)."
+            self.add_message("version", "As it is on the plate", revision=self.revision, size=size_text(size), placed=True)
             self.add_message("info", f"Ready to change “{chosen['name']}”. Tell me what to do with it; it stays where it is on the plate.{lost}\n[[option: Make a hole through it]]\n[[option: Cut it in half so it prints flat]]\n[[option: Add my name on top]]")
 
         self.run_job("Reading the object", adopt)

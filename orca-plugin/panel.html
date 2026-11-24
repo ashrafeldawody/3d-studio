@@ -286,7 +286,7 @@
 
   const state = {
     design: { id: "", title: "" }, messages: [], busy: false, status: "", started: 0, preview: null, params: [],
-    can_undo: false, can_redo: false, designs: [], host: {}, settings: {}, providers: [], provider: "", openscad: true
+    can_undo: false, can_redo: false, revisions: [], designs: [], host: {}, settings: {}, providers: [], provider: "", openscad: true
   };
   let templates = [];
   let attachments = [];
@@ -382,7 +382,7 @@
       node.appendChild(el("span", "what", message.text));
       node.appendChild(el("span", "dims", message.size || ""));
       if (message.revision === currentRevision()) node.appendChild(el("span", "tag", "Now"));
-      else {
+      else if ((state.revisions || []).includes(message.revision)) {
         const back = button("Go back", "ghost", () => post({ command: "restore", revision: message.revision }));
         back.disabled = state.busy;
         node.appendChild(back);
@@ -466,7 +466,7 @@
   }
 
   function renderLog(force) {
-    const key = state.design.id + ":" + currentRevision() + ":" + templates.length + ":" + (state.host.edit ? 1 : 0);
+    const key = state.design.id + ":" + currentRevision() + ":" + (state.revisions || []).join(",") + ":" + templates.length + ":" + (state.host.edit ? 1 : 0);
     const rebuild = force || key !== renderedKey || state.messages.length < renderedCount;
     if (rebuild) {
       log.innerHTML = "";

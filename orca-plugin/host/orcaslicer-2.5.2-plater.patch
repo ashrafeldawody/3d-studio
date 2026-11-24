@@ -1,0 +1,388 @@
+diff --git a/src/slic3r/plugin/host/PluginHostApp.cpp b/src/slic3r/plugin/host/PluginHostApp.cpp
+index b7fb1cda..06deca9b 100644
+--- a/src/slic3r/plugin/host/PluginHostApp.cpp
++++ b/src/slic3r/plugin/host/PluginHostApp.cpp
+@@ -1,12 +1,17 @@
+ #include "PluginHostBindings.hpp"
++#include "PluginHostUi.hpp"
+ #include <pybind11/cast.h>
+ #include <pybind11/pybind11.h>
+ #include <pybind11/pytypes.h>
++#include <pybind11/stl.h>
+ 
+ #include <libslic3r/Model.hpp>
+ #include <libslic3r/PresetBundle.hpp>
+ #include <libslic3r/AppConfig.hpp>
++#include <libslic3r/GCode/GCodeProcessor.hpp>
++#include <libslic3r/Print.hpp>
+ #include <libslic3r/Semver.hpp>
++#include <libslic3r/TriangleMesh.hpp>
+ #include <libslic3r_version.h>
+ #include <slic3r/GUI/BuildCommit.hpp>
+ #include <slic3r/GUI/DeviceCore/DevManager.h>
+@@ -14,7 +19,9 @@
+ #include <slic3r/GUI/GUI.hpp>
+ #include <slic3r/GUI/GUI_App.hpp>
+ #include <slic3r/GUI/OpenGLManager.hpp>
++#include <slic3r/GUI/PartPlate.hpp>
+ #include <slic3r/GUI/Plater.hpp>
++#include <slic3r/GUI/Selection.hpp>
+ #include <slic3r/Utils/CloudProvider.hpp>
+ #include <slic3r/Utils/NetworkAgent.hpp>
+ #include <slic3r/Utils/NetworkAgentFactory.hpp>
+@@ -24,13 +31,17 @@
+ #include <boost/filesystem/path.hpp>
+ #include <boost/optional/optional.hpp>
+ 
++#include <array>
++#include <map>
+ #include <memory>
++#include <set>
+ #include <stdexcept>
+ #include <wx/app.h>
+ #include <wx/string.h>
+ #include <wx/thread.h>
+ #include <string>
+ #include <utility>
++#include <vector>
+ 
+ namespace py = pybind11;
+ 
+@@ -92,6 +103,306 @@ void export_3mf_copy(GUI::Plater& plater, const std::string& path)
+         throw std::runtime_error("Failed to write " + path);
+ }
+ 
++int object_index_of(const Model& model, size_t object_id)
++{
++    for (size_t index = 0; index < model.objects.size(); ++index)
++        if (model.objects[index]->id().id == object_id)
++            return int(index);
++    return -1;
++}
++
++std::vector<size_t> load_model_objects(GUI::Plater& plater, const boost::filesystem::path& file)
++{
++    const std::vector<size_t> indices = plater.load_files({file}, LoadStrategy::LoadModel | LoadStrategy::Silence, false);
++    const Model&              model   = plater.model();
++    std::vector<size_t>       ids;
++    for (size_t index : indices)
++        if (index < model.objects.size())
++            ids.push_back(model.objects[index]->id().id);
++    return ids;
++}
++
++std::vector<size_t> import_model(GUI::Plater& plater, const std::string& path)
++{
++    const boost::filesystem::path file = GUI::into_path(GUI::from_u8(path));
++    std::vector<size_t>           ids;
++    PluginHostUi::run_on_ui_thread([&] { ids = load_model_objects(plater, file); });
++    return ids;
++}
++
++std::vector<size_t> replace_object(GUI::Plater&                 plater,
++                                   size_t                       object_id,
++                                   const std::string&           path,
++                                   bool                         keep_rotation_and_scale,
++                                   const std::array<double, 2>& shift)
++{
++    const boost::filesystem::path file = GUI::into_path(GUI::from_u8(path));
++    std::vector<size_t>           ids;
++    PluginHostUi::run_on_ui_thread([&] {
++        Model&    model     = plater.model();
++        const int old_index = object_index_of(model, object_id);
++        if (old_index < 0) {
++            ids = load_model_objects(plater, file);
++            return;
++        }
++        const ModelObject*                    old_object = model.objects[old_index];
++        const DynamicPrintConfig              settings   = old_object->config.get();
++        std::vector<Geometry::Transformation> placements;
++        std::vector<Vec3d>                    centers;
++        for (size_t index = 0; index < old_object->instances.size(); ++index) {
++            placements.push_back(old_object->instances[index]->get_transformation());
++            centers.push_back(old_object->instance_bounding_box(index).center());
++        }
++
++        GUI::Plater::TakeSnapshot snapshot(&plater, "Update AI design");
++        ids = load_model_objects(plater, file);
++        if (ids.empty())
++            return;
++        const int new_index = object_index_of(model, ids.front());
++        if (new_index >= 0) {
++            ModelObject* new_object = model.objects[new_index];
++            new_object->config.assign_config(settings);
++            while (new_object->instances.size() < placements.size())
++                new_object->add_instance();
++            const Vec3d mesh_center_shift(shift[0], shift[1], 0.0);
++            for (size_t index = 0; index < placements.size(); ++index) {
++                ModelInstance* instance = new_object->instances[index];
++                if (keep_rotation_and_scale) {
++                    const Geometry::Transformation& placement = placements[index];
++                    instance->set_transformation(placement);
++                    instance->set_offset(placement.get_offset() + placement.get_matrix_no_offset() * mesh_center_shift);
++                } else {
++                    const Transform3d relative = placements[index].get_matrix_no_offset() * placements.front().get_matrix_no_offset().inverse();
++                    const Vec3d       moved    = centers[index] + relative * mesh_center_shift;
++                    Geometry::Transformation placement(relative);
++                    placement.set_offset(Vec3d(moved.x(), moved.y(), 0.0));
++                    instance->set_transformation(placement);
++                }
++            }
++            new_object->invalidate_bounding_box();
++            if (!keep_rotation_and_scale) {
++                for (size_t index = 0; index < placements.size(); ++index) {
++                    ModelInstance* instance = new_object->instances[index];
++                    Vec3d          offset   = instance->get_offset();
++                    offset.z() -= new_object->instance_bounding_box(index).min.z();
++                    instance->set_offset(offset);
++                }
++                new_object->invalidate_bounding_box();
++            }
++            new_object->ensure_on_bed();
++            plater.changed_object(new_index);
++        }
++        const int stale_index = object_index_of(model, object_id);
++        if (stale_index >= 0)
++            plater.remove(size_t(stale_index));
++    });
++    return ids;
++}
++
++bool delete_object(GUI::Plater& plater, size_t object_id)
++{
++    bool deleted = false;
++    PluginHostUi::run_on_ui_thread([&] {
++        const int index = object_index_of(plater.model(), object_id);
++        if (index < 0)
++            return;
++        GUI::Plater::TakeSnapshot snapshot(&plater, "Remove AI design");
++        plater.remove(size_t(index));
++        deleted = true;
++    });
++    return deleted;
++}
++
++struct PlateObject
++{
++    size_t      id{0};
++    std::string name;
++    Vec3d       size{Vec3d::Zero()};
++    size_t      copies{0};
++    size_t      parts{0};
++    size_t      triangles{0};
++    bool        selected{false};
++    bool        painted{false};
++};
++
++py::list plate_objects(GUI::Plater& plater)
++{
++    std::vector<PlateObject> found;
++    PluginHostUi::run_on_ui_thread([&] {
++        const Model&  model = plater.model();
++        std::set<int> selected;
++        for (const auto& entry : plater.get_selection().get_content())
++            selected.insert(entry.first);
++        for (size_t index = 0; index < model.objects.size(); ++index) {
++            const ModelObject* object = model.objects[index];
++            if (object->instances.empty())
++                continue;
++            PlateObject entry;
++            entry.id        = object->id().id;
++            entry.name      = object->name;
++            entry.size      = object->instance_bounding_box(0).size();
++            entry.copies    = object->instances.size();
++            entry.parts     = object->volumes.size();
++            entry.triangles = object->facets_count();
++            entry.selected  = selected.count(int(index)) > 0;
++            entry.painted   = object->is_mm_painted();
++            found.push_back(std::move(entry));
++        }
++    });
++    py::list out;
++    for (const PlateObject& entry : found) {
++        py::dict item;
++        item["id"]        = entry.id;
++        item["name"]      = entry.name;
++        item["size"]      = py::make_tuple(entry.size.x(), entry.size.y(), entry.size.z());
++        item["copies"]    = entry.copies;
++        item["parts"]     = entry.parts;
++        item["triangles"] = entry.triangles;
++        item["selected"]  = entry.selected;
++        item["painted"]   = entry.painted;
++        out.append(std::move(item));
++    }
++    return out;
++}
++
++struct ExportedObject
++{
++    bool        found{false};
++    bool        written{false};
++    std::string name;
++    Vec3d       size{Vec3d::Zero()};
++    size_t      triangles{0};
++};
++
++py::object export_object_stl(GUI::Plater& plater, size_t object_id, const std::string& path)
++{
++    if (!boost::iends_with(path, ".stl"))
++        throw py::value_error("export_object_stl() needs a path ending in .stl");
++    if (PySys_Audit("open", "ssi", path.c_str(), "wb", 0) < 0)
++        throw py::error_already_set();
++    ExportedObject exported;
++    PluginHostUi::run_on_ui_thread([&] {
++        const Model& model = plater.model();
++        const int    index = object_index_of(model, object_id);
++        if (index < 0 || model.objects[index]->instances.empty())
++            return;
++        const ModelObject* object = model.objects[index];
++        exported.found            = true;
++        TriangleMesh mesh         = object->raw_mesh();
++        mesh.transform(object->instances.front()->get_transformation().get_matrix_no_offset(), true);
++        const BoundingBoxf3 box    = mesh.bounding_box();
++        const Vec3d         center = box.center();
++        mesh.translate(float(-center.x()), float(-center.y()), float(-box.min.z()));
++        exported.name      = object->name;
++        exported.size      = box.size();
++        exported.triangles = mesh.facets_count();
++        exported.written   = mesh.write_binary(path.c_str());
++    });
++    if (!exported.found)
++        return py::none();
++    if (!exported.written)
++        throw std::runtime_error("Failed to write " + path);
++    py::dict out;
++    out["name"]      = exported.name;
++    out["size"]      = py::make_tuple(exported.size.x(), exported.size.y(), exported.size.z());
++    out["triangles"] = exported.triangles;
++    return std::move(out);
++}
++
++bool start_slice(GUI::Plater& plater)
++{
++    bool started = false;
++    PluginHostUi::run_on_ui_thread([&] {
++        GUI::PartPlate* plate = plater.get_partplate_list().get_curr_plate();
++        if (plate == nullptr || !plate->has_printable_instances())
++            return;
++        if (plate->is_slice_result_valid() || plater.is_background_process_slicing()) {
++            started = true;
++            return;
++        }
++        PresetBundle*            bundle = GUI::wxGetApp().preset_bundle;
++        const DynamicPrintConfig config = bundle->full_config();
++        Model::setExtruderParams(config, int(bundle->filament_presets.size()));
++        Model::setPrintSpeedTable(config, plater.get_partplate_list().get_current_fff_print().config());
++        plater.reslice();
++        started = plater.is_background_process_slicing() || plate->is_slice_result_valid();
++    });
++    return started;
++}
++
++struct SliceSummary
++{
++    bool   slicing{false};
++    bool   ready{false};
++    double print_seconds{0.0};
++    double prepare_seconds{0.0};
++    double filament_grams{0.0};
++    double filament_mm{0.0};
++    double cost{0.0};
++    int    toolchanges{0};
++    bool   support_used{false};
++    double model_mm3{0.0};
++    double support_mm3{0.0};
++    double wipe_tower_mm3{0.0};
++    bool   toolpath_outside{false};
++};
++
++double total_volume(const std::map<size_t, double>& volumes)
++{
++    double total = 0.0;
++    for (const auto& entry : volumes)
++        total += entry.second;
++    return total;
++}
++
++py::dict slice_summary(GUI::Plater& plater)
++{
++    SliceSummary summary;
++    PluginHostUi::run_on_ui_thread([&] {
++        summary.slicing       = plater.is_background_process_slicing();
++        GUI::PartPlate* plate = plater.get_partplate_list().get_curr_plate();
++        if (plate == nullptr || !plate->is_slice_result_valid())
++            return;
++        PrintBase*   print_base = nullptr;
++        GCodeProcessorResult* result = nullptr;
++        int          index      = 0;
++        plate->get_print(&print_base, &result, &index);
++        const Print* print = dynamic_cast<const Print*>(print_base);
++        if (print == nullptr || result == nullptr)
++            return;
++        const PrintEstimatedStatistics& estimate = result->print_statistics;
++        const auto&                     normal   = estimate.modes[size_t(PrintEstimatedStatistics::ETimeMode::Normal)];
++        const PrintStatistics&          totals   = print->print_statistics();
++        summary.ready            = true;
++        summary.print_seconds    = normal.time;
++        summary.prepare_seconds  = normal.prepare_time;
++        summary.filament_grams   = totals.total_weight;
++        summary.filament_mm      = totals.total_used_filament;
++        summary.cost             = totals.total_cost;
++        summary.toolchanges      = totals.total_toolchanges;
++        summary.support_used     = print->is_support_used();
++        summary.model_mm3        = total_volume(estimate.model_volumes_per_extruder);
++        summary.support_mm3      = total_volume(estimate.support_volumes_per_extruder);
++        summary.wipe_tower_mm3   = total_volume(estimate.wipe_tower_volumes_per_extruder);
++        summary.toolpath_outside = result->toolpath_outside;
++    });
++    py::dict out;
++    out["slicing"]          = summary.slicing;
++    out["ready"]            = summary.ready;
++    out["print_seconds"]    = summary.print_seconds;
++    out["prepare_seconds"]  = summary.prepare_seconds;
++    out["filament_grams"]   = summary.filament_grams;
++    out["filament_mm"]      = summary.filament_mm;
++    out["cost"]             = summary.cost;
++    out["toolchanges"]      = summary.toolchanges;
++    out["support_used"]     = summary.support_used;
++    out["model_mm3"]        = summary.model_mm3;
++    out["support_mm3"]      = summary.support_mm3;
++    out["wipe_tower_mm3"]   = summary.wipe_tower_mm3;
++    out["toolpath_outside"] = summary.toolpath_outside;
++    return out;
++}
++
+ py::object gl_info()
+ {
+     const GUI::OpenGLManager::GLInfo& info = GUI::OpenGLManager::get_gl_info();
+@@ -166,6 +477,30 @@ void host_bindings::register_app(py::module_& host)
+             require_main_thread("project_path");
+             return GUI::into_u8(plater.get_project_filename(".3mf"));
+         })
++        .def("import_model", &import_model, py::arg("path"),
++             "Add the objects of a model file to the plate without any dialog; returns the ids of the new objects.")
++        .def("replace_object", &replace_object, py::arg("object_id"), py::arg("path"),
++             py::arg("keep_rotation_and_scale") = true, py::arg("shift") = std::array<double, 2>{0.0, 0.0},
++             "Replace an object with the contents of a model file, keeping its position, copies and settings; "
++             "returns the ids of the objects that replaced it. An unknown id adds the file as new objects. "
++             "shift is how far (x, y) the centre of the new mesh moved in the model's own coordinates, so the "
++             "unchanged part of the model stays where it was. Pass keep_rotation_and_scale=False when the file "
++             "was made from export_object_stl(), which already applied them.")
++        .def("plate_objects", &plate_objects,
++             "The objects on the plates as dicts: id, name, size (x, y, z in mm as placed), copies, parts, triangles, "
++             "selected and painted (multi-colour painting).")
++        .def("export_object_stl", &export_object_stl, py::arg("object_id"), py::arg("path"),
++             "Write an object's printable parts to a binary STL as its first copy is rotated and scaled on the "
++             "plate, centred on the origin in X and Y and resting on z = 0. Returns name, size and triangles, "
++             "or None for an unknown id.")
++        .def("start_slice", &start_slice,
++             "Slice the current plate in the background, like the Slice plate button but without leaving the "
++             "current view. Returns False when there is nothing printable or slicing could not start.")
++        .def("slice_summary", &slice_summary,
++             "State of the current plate's slice: slicing, ready, and when ready print_seconds, prepare_seconds, "
++             "filament_grams, filament_mm, cost, toolchanges, support_used, model_mm3, support_mm3, "
++             "wipe_tower_mm3 and toolpath_outside.")
++        .def("delete_object", &delete_object, py::arg("object_id"), "Remove an object from the plate; returns whether it was found.")
+         .def("export_3mf_copy", &export_3mf_copy, py::arg("path"),
+              "Write the current project, unsaved changes included, to path as a 3MF copy. The project's "
+              "file name and saved state are not changed, and the signed-in account is not written as the designer.");

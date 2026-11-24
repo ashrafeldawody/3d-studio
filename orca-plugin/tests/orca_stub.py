@@ -1,6 +1,8 @@
+import re
 import struct
 import sys
 import types
+import zipfile
 
 
 class FakePanel:
@@ -31,17 +33,17 @@ class FakePlater:
     def add(self, name, size=(10.0, 10.0, 10.0), selected=False):
         object_id = self.next_id
         self.next_id += 1
-        self.objects[object_id] = {"id": object_id, "name": name, "size": size, "copies": 1, "triangles": 12, "selected": selected, "painted": False}
+        self.objects[object_id] = {"id": object_id, "name": name, "size": size, "copies": 1, "parts": 1, "triangles": 12, "selected": selected, "painted": False}
         return object_id
 
     def import_model(self, path):
         self.calls.append(("import_model", path))
-        return [self.add("imported")]
+        return [self.add(*describe_model(path))]
 
     def replace_object(self, object_id, path, keep_rotation_and_scale=True, shift=(0.0, 0.0)):
         self.calls.append(("replace_object", object_id, path, keep_rotation_and_scale, tuple(shift)))
-        previous = self.objects.pop(object_id, None)
-        return [self.add(previous["name"] if previous else "imported")]
+        self.objects.pop(object_id, None)
+        return [self.add(*describe_model(path))]
 
     def delete_object(self, object_id):
         self.calls.append(("delete_object", object_id))
@@ -79,6 +81,16 @@ class FakePlater:
             "wipe_tower_mm3": 0.0,
             "toolpath_outside": False,
         }
+
+
+def describe_model(path):
+    with zipfile.ZipFile(path) as archive:
+        model = archive.read("3D/3dmodel.model").decode("utf-8")
+        settings = archive.read("Metadata/model_settings.config").decode("utf-8")
+    points = [(float(x), float(y), float(z)) for x, y, z in re.findall(r'<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"', model)]
+    size = tuple(max(point[axis] for point in points) - min(point[axis] for point in points) for axis in range(3))
+    name = re.search(r'key="name" value="([^"]*)"', settings)
+    return (name[1] if name else "imported"), size
 
 
 def write_cube_stl(path, size):
