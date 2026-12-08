@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatAttachments, ChatEvent, ChatImage, Settings } from '@shared/types'
 import { AI_OPTIONAL_REMINDER, aiReadiness } from '@shared/aiReadiness'
-import { FIT_TEST_REQUEST, chatEventReachesProject, shrinkToFitRequest, splitToFitRequest, withExtraImage } from '@shared/chat'
+import { FIT_TEST_REQUEST, answerText, chatEventReachesProject, parseAnswers, parseReply, questionMarkers, recallPrompt, shrinkToFitRequest, splitToFitRequest, withExtraImage } from '@shared/chat'
+import type { ChatQuestion } from '@shared/chat'
 import { OPENSCAD_DOWNLOAD_PAGE, installPercent, openscadStatusText } from '@shared/openscad'
 
 const message: ChatEvent = { type: 'message', message: { id: '1', role: 'assistant', text: 'Done', createdAt: 1 } }
@@ -124,5 +125,79 @@ describe('OpenSCAD status', () => {
     expect(installPercent('unpack', 1)).toBe(99)
     expect(installPercent('download', 7)).toBe(90)
     expect(installPercent('unpack', -1)).toBe(90)
+  })
+})
+
+describe('parseReply', () => {
+  it('turns question markers into cards with their choices', () => {
+    const reply = parseReply(
+      'I need two details.\n\n[[question: Which side goes against the wall?]]\n[[choice: The flat back (recommended)]]\n[[choice: The rounded side]]\n[[question many: Which extras do you want?]]\n[[choice: Cable slot]]\n[[choice: Label area]]\n[[question: How wide is your phone, in mm?]]'
+    )
+    expect(reply.text).toBe('I need two details.')
+    expect(reply.questions).toEqual([
+      { question: 'Which side goes against the wall?', multiple: false, choices: [{ label: 'The flat back', recommended: true }, { label: 'The rounded side', recommended: false }] },
+      { question: 'Which extras do you want?', multiple: true, choices: [{ label: 'Cable slot', recommended: false }, { label: 'Label area', recommended: false }] },
+      { question: 'How wide is your phone, in mm?', multiple: false, choices: [] }
+    ])
+  })
+
+  it('keeps suggestions, the view to show and the part to show apart from the text', () => {
+    const reply = parseReply('Made it 2 mm longer.\n[[view: top]]\n[[part: lid]]\n[[option: Round the tip]]\n[[option: Add a screw hole]]')
+    expect(reply).toEqual({ text: 'Made it 2 mm longer.', options: ['Round the tip', 'Add a screw hole'], questions: [], view: 'top', part: 'lid' })
+  })
+
+  it('ignores a view it does not know and treats 3d as the angled view', () => {
+    expect(parseReply('[[view: sideways]]').view).toBeNull()
+    expect(parseReply('[[view: 3D]]').view).toBe('iso')
+  })
+
+  it('shows loose choices as suggestions', () => {
+    expect(parseReply('Pick one\n[[choice: Red]]\n[[choice: Blue]]').options).toEqual(['Red', 'Blue'])
+  })
+
+  it('still says what happens when the reply only asks for a photo to be traced', () => {
+    expect(parseReply('[[outline: 1]]').text).toBe('Cutting the shape out of image 1…')
+  })
+})
+
+describe('answers', () => {
+  const questions: ChatQuestion[] = [
+    { question: 'Which side?', multiple: false, choices: [] },
+    { question: 'Which extras?', multiple: true, choices: [] }
+  ]
+
+  it('writes one line per question and reads it back', () => {
+    const text = answerText(questions, [['Flat back'], ['Cable slot', 'Label area']])
+    expect(text).toBe('Which side? → Flat back\nWhich extras? → Cable slot, Label area')
+    expect(parseAnswers(text)).toEqual(new Map([['Which side?', ['Flat back']], ['Which extras?', ['Cable slot', 'Label area']]]))
+  })
+
+  it('says when the user picked nothing', () => {
+    expect(answerText(questions, [['Flat back'], []])).toBe('Which side? → Flat back\nWhich extras? → no preference')
+  })
+
+  it('builds markers from structured questions that parse back the same', () => {
+    const markers = questionMarkers([{ question: 'Which side?', choices: ['Flat back (recommended)', 'Round side'] }, { question: 'Extras?', choices: ['Slot'], multiple: true }])
+    expect(parseReply(markers).questions).toEqual([
+      { question: 'Which side?', multiple: false, choices: [{ label: 'Flat back', recommended: true }, { label: 'Round side', recommended: false }] },
+      { question: 'Extras?', multiple: true, choices: [{ label: 'Slot', recommended: false }] }
+    ])
+  })
+})
+
+describe('recallPrompt', () => {
+  const history = ['first', 'second', 'third']
+
+  it('walks back through earlier messages and forward to the draft again', () => {
+    expect(recallPrompt(history, -1, -1)).toBe(2)
+    expect(recallPrompt(history, 2, -1)).toBe(1)
+    expect(recallPrompt(history, 0, -1)).toBe(0)
+    expect(recallPrompt(history, 1, 1)).toBe(2)
+    expect(recallPrompt(history, 2, 1)).toBe(-1)
+    expect(recallPrompt(history, -1, 1)).toBe(-1)
+  })
+
+  it('does nothing without history', () => {
+    expect(recallPrompt([], -1, -1)).toBe(-1)
   })
 })

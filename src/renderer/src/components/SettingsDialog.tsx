@@ -131,7 +131,18 @@ export function SettingsDialog({ settings, openscad, onDownloadOpenscad, onSave,
             <span>API key</span>
             <input type="password" value={draft.openrouterApiKey} placeholder="sk-or-..." onChange={(event) => set('openrouterApiKey', event.target.value)} />
           </label>
-          <p className="hint">Stored encrypted on this computer. Get a key at openrouter.ai/keys.</p>
+          <p className="hint">Stored encrypted on this computer. Get a key at openrouter.ai/keys. Models marked free cost nothing.</p>
+        </section>
+        <section>
+          <h3>Local models</h3>
+          <label className="field">
+            <span>Model server address</span>
+            <input value={draft.localUrl} placeholder="Found automatically (Ollama or LM Studio)" onChange={(event) => set('localUrl', event.target.value)} />
+          </label>
+          <p className="hint">
+            Runs a model on this computer for free. Leave empty to find llama.cpp (port 8080), Ollama (port 11434) or LM Studio (port 1234) on its own, or enter any OpenAI-compatible
+            address such as http://localhost:8080/v1. Models of 7B and up work best; give Ollama a context of at least 16k (OLLAMA_CONTEXT_LENGTH=16384).
+          </p>
         </section>
         <section>
           <h3>Command-line AI agents</h3>
@@ -163,6 +174,15 @@ export function SettingsDialog({ settings, openscad, onDownloadOpenscad, onSave,
             <input type="checkbox" checked={draft.autoFixRenderErrors} onChange={(event) => set('autoFixRenderErrors', event.target.checked)} />
             If the AI leaves the model broken, send it the errors automatically
           </label>
+          <label className="field">
+            <span>How the AI builds models</span>
+            <select value={draft.aiBuildMode} onChange={(event) => set('aiBuildMode', event.target.value as Settings['aiBuildMode'])}>
+              <option value="auto">Automatic: building blocks for free and local models, code for the others</option>
+              <option value="blocks">Building blocks (simple and reliable, best for small models)</option>
+              <option value="code">OpenSCAD code (most freedom, needs a strong model)</option>
+            </select>
+          </label>
+          <p className="hint">With building blocks the AI picks shapes and places them, and the app does the 3D maths. Command-line agents always write code.</p>
           <label className="field">
             <span>Extra instructions for every AI request</span>
             <textarea

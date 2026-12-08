@@ -84,7 +84,7 @@ describe('analysePrintability', () => {
     expect(kinds(check.issues)).toEqual(['overhang'])
     const issue = issueOf(check.issues, 'overhang')
     expect(issue.severity).toBe('warning')
-    expect(issue.text).toBe('About 3 cm² hangs in the air with nothing under it. It needs supports, or the part could be turned over.')
+    expect(issue.text).toBe('About 3 cm² hangs in the air with nothing under it. The slicer adds supports there by itself, so it prints as it is.')
     expect(issue.at).toEqual(check.overhangAt)
   })
 
@@ -316,6 +316,11 @@ describe('printFixRequest', () => {
     const request = printFixRequest(issues)
     expect(request.split('\n')[0]).toBe('The print check found a problem with the model. Please fix it and keep everything else the same:')
     expect(request).toContain(`- ${issues[0].text} (near x=`)
+  })
+
+  it('asks for an overhang to be reshaped, never propped up with support parts', () => {
+    const request = printFixRequest(analysePrintability(tShape()).issues)
+    expect(request.split('\n').at(-1)).toMatch(/^For the overhang, change the shape .* Do not add support parts/)
   })
 
   it('lists every issue when there are several', () => {

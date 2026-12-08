@@ -90,6 +90,54 @@
   .msg .files { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; font-size: 11px; opacity: .9; }
   .msg .files span { padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, .2); }
   .options { display: flex; flex-wrap: wrap; gap: 6px; align-self: flex-start; }
+  .ask-slot { align-self: stretch; display: flex; flex-direction: column; gap: 6px; }
+  .ask-summary { align-self: flex-start; max-width: 100%; justify-content: flex-start; background: transparent; color: var(--orca-muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 400; }
+  .ask-summary:hover { color: var(--orca-fg); background: var(--surface); filter: none; }
+  .ask-summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ask-summary svg { width: 11px; height: 11px; transform: rotate(-90deg); transition: transform .12s; }
+  .ask-summary.open svg { transform: none; }
+  .steps { align-self: flex-start; max-width: 100%; font-size: 12px; color: var(--orca-muted); }
+  .steps > button { background: transparent; color: var(--orca-muted); border: 1px solid transparent; padding: 1px 6px; font-size: 12px; font-weight: 400; max-width: 100%; justify-content: flex-start; }
+  .steps > button:hover { border-color: var(--line); background: var(--surface); filter: none; }
+  .steps > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .steps > button svg { width: 11px; height: 11px; transition: transform .12s; transform: rotate(-90deg); }
+  .steps.open > button svg { transform: none; }
+  .steps ol { display: none; margin: 3px 0 0 13px; padding: 0 0 0 10px; border-left: 1px solid var(--line); list-style: none; }
+  .steps.open ol { display: block; }
+  .steps li { padding: 1px 0; }
+  .ask { align-self: stretch; display: flex; flex-direction: column; gap: 12px; padding: 11px; border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--orca-accent) 50%, var(--line)); background: linear-gradient(180deg, var(--accent-soft), var(--surface) 75%); box-shadow: 0 6px 20px rgba(0, 0, 0, .18); animation: ask-in .18s ease-out; }
+  .ask.answered { border-color: var(--line); background: var(--surface); box-shadow: none; animation: none; gap: 8px; padding: 9px; }
+  @keyframes ask-in { from { opacity: 0; transform: translateY(6px); } }
+  .ask .q-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+  .ask .q-step { font-size: 11px; font-weight: 600; color: var(--orca-accent); font-variant-numeric: tabular-nums; }
+  .ask .q-text { flex: 1; font-weight: 600; }
+  .ask .q-hint { font-size: 11px; color: var(--orca-muted); }
+  .ask .q-choices { display: flex; flex-direction: column; gap: 5px; }
+  .ask .q-choice { justify-content: flex-start; gap: 9px; width: 100%; padding: 6px 8px; text-align: left; font-weight: 400; background: var(--orca-bg); color: var(--orca-fg); border: 1px solid var(--line); }
+  .ask .q-choice:hover:not(:disabled) { border-color: var(--orca-accent); background: var(--accent-soft); filter: none; }
+  .ask .q-choice.on { border-color: var(--orca-accent); background: var(--accent-soft); }
+  .ask .q-choice .key { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 19px; height: 19px; border-radius: 5px; border: 1px solid var(--line); color: var(--orca-muted); font-size: 11px; }
+  .ask .q-choice.on .key { background: var(--orca-accent); border-color: var(--orca-accent); color: var(--orca-accent-fg); font-weight: 700; }
+  .ask .q-choice .label { flex: 1; min-width: 0; }
+  .ask .q-choice .best { flex: none; font-size: 10.5px; padding: 0 7px; border-radius: 999px; color: var(--good); background: color-mix(in srgb, var(--good) 16%, var(--orca-bg)); }
+  .ask.answered .q-choice { padding: 3px 8px; opacity: .45; }
+  .ask.answered .q-choice.on { opacity: 1; }
+  .ask .q-own { width: 100%; margin-top: 5px; }
+  .ask .q-given { margin-top: 4px; padding: 2px 8px; border-left: 2px solid var(--orca-accent); font-weight: 600; }
+  .ask .q-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+  .ask .q-actions .skip { background: transparent; border-color: transparent; color: var(--orca-muted); padding: 4px 6px; }
+  .ask .q-actions .skip:hover { color: var(--orca-fg); filter: none; }
+  .msg.user .answers { display: flex; flex-direction: column; gap: 4px; }
+  .msg.user .answers small { display: block; opacity: .75; font-size: 11px; }
+  #queue { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+  #queue:empty { display: none; }
+  #queue .title { font-size: 11px; color: var(--orca-muted); }
+  .queued { display: flex; align-items: center; gap: 2px; padding: 3px 3px 3px 9px; border-radius: 8px; border: 1px dashed color-mix(in srgb, var(--orca-accent) 55%, var(--line)); background: var(--accent-soft); font-size: 12px; }
+  .queued .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .queued button { padding: 2px 5px; }
+  .queued svg { width: 12px; height: 12px; }
+  #keys { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 5px; font-size: 11px; color: var(--orca-muted); }
+  #keys kbd { display: inline-block; padding: 0 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; font: inherit; font-size: 10.5px; line-height: 14px; color: var(--orca-fg); background: var(--surface); }
 
   #empty { margin: auto 0; padding: 10px 6px 4px; }
   #empty h2 { margin: 0 0 4px; font-size: 17px; text-align: center; }
@@ -243,6 +291,7 @@
   <button type="button" id="jump" class="hidden">New messages ↓</button>
   <div id="working" class="hidden"><span class="spinner"></span><span class="what" id="working-text"></span><span id="working-time"></span><button type="button" id="stop" class="ghost">Stop</button></div>
   <footer>
+    <div id="queue"></div>
     <div id="attachments"></div>
     <div class="composer">
       <button type="button" id="attach" class="plain" title="Attach a photo, drawing or file"><svg><use href="#i-clip"/></svg></button>
@@ -250,6 +299,7 @@
       <textarea id="prompt" rows="1" placeholder="Describe the part you want to print"></textarea>
       <button type="button" id="send" title="Send (Enter)"><svg><use href="#i-send"/></svg></button>
     </div>
+    <div id="keys"><span><kbd>Enter</kbd> <span id="enter-does">send</span></span><span><kbd>↑</kbd> earlier messages</span><span id="esc-key" class="hidden"><kbd>Esc</kbd> stop</span></div>
     <input type="file" id="file" multiple hidden>
   </footer>
 </div>
@@ -361,10 +411,184 @@
     }).join("");
   }
 
+  const MARKER = /\[\[\s*(question many|question|choice|option|view)\s*:\s*([^\]]*?)\s*\]\]/gi;
+  const RECOMMENDED = /\s*\((recommended|best guess)\)\s*$/i;
+  const ARROW = " → ";
+  const VIEW_ALIASES = { "3d": "3d", iso: "3d", top: "top", bottom: "top", front: "front", back: "front", side: "side", left: "side", right: "side" };
+  const BEST_GUESS = "Skip the questions and go with your best guesses.";
+
   function splitOptions(text) {
+    const raw = String(text || "");
     const options = [];
-    const body = String(text || "").replace(/\[\[option:\s*([^\]]+)\]\]/g, (whole, label) => { options.push(label.trim()); return ""; });
-    return { body: body.trim(), options };
+    const questions = [];
+    let view = "";
+    raw.replace(MARKER, (whole, kind, value) => {
+      kind = kind.toLowerCase();
+      value = value.trim();
+      if (!value) return "";
+      if (kind === "option") options.push(value);
+      else if (kind === "question" || kind === "question many") questions.push({ question: value, multiple: kind === "question many", choices: [] });
+      else if (kind === "choice") {
+        const choice = { label: value.replace(RECOMMENDED, "").trim(), recommended: RECOMMENDED.test(value) };
+        if (questions.length) questions[questions.length - 1].choices.push(choice);
+        else options.push(choice.label);
+      } else if (kind === "view" && VIEW_ALIASES[value.toLowerCase()]) view = VIEW_ALIASES[value.toLowerCase()];
+      return "";
+    });
+    const body = raw.replace(MARKER, "").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+    return { body, options, questions, view };
+  }
+
+  function parseAnswers(text) {
+    const answers = new Map();
+    String(text || "").split("\n").forEach((line) => {
+      const at = line.indexOf(ARROW);
+      if (at > 0) answers.set(line.slice(0, at).trim(), line.slice(at + ARROW.length).split(",").map((item) => item.trim()).filter(Boolean));
+    });
+    return answers;
+  }
+
+  function isAnswerText(text) {
+    const lines = String(text || "").split("\n").filter((line) => line.trim());
+    return lines.length > 0 && lines.every((line) => line.indexOf(ARROW) > 0);
+  }
+
+  function answerText(questions, answers) {
+    return questions.map((question, index) => question.question + ARROW + (answers[index].length ? answers[index].join(", ") : "no preference")).join("\n");
+  }
+
+  function questionCard(questions, interactive, given) {
+    const card = el("div", "ask" + (interactive ? "" : " answered"));
+    const picked = questions.map(() => []);
+    const typed = questions.map(() => "");
+    const instant = questions.length === 1 && !questions[0].multiple && questions[0].choices.length > 0;
+    const answersNow = () => questions.map((question, index) => typed[index].trim() ? picked[index].concat([typed[index].trim()]) : picked[index]);
+    const complete = () => answersNow().every((list, index) => questions[index].multiple || list.length > 0);
+    let sendButton = null;
+    const refresh = () => {
+      card.querySelectorAll(".q-choice").forEach((node) => {
+        const on = picked[Number(node.dataset.question)].includes(node.dataset.label);
+        node.classList.toggle("on", on);
+        if (questions[Number(node.dataset.question)].multiple) node.querySelector(".key").textContent = on ? "✓" : "";
+      });
+      if (sendButton) sendButton.disabled = !complete();
+    };
+    const answer = (text) => { if (send(text, true)) card.classList.add("answered"); };
+    const choose = (questionIndex, label) => {
+      const question = questions[questionIndex];
+      if (instant) { answer(answerText(questions, [[label]])); return; }
+      const list = picked[questionIndex];
+      if (question.multiple) picked[questionIndex] = list.includes(label) ? list.filter((item) => item !== label) : list.concat([label]);
+      else {
+        picked[questionIndex] = list[0] === label ? [] : [label];
+        typed[questionIndex] = "";
+        const own = card.querySelector('.q-own[data-question="' + questionIndex + '"]');
+        if (own) own.value = "";
+      }
+      refresh();
+    };
+    const submit = () => { if (complete()) answer(answerText(questions, answersNow())); };
+    questions.forEach((question, questionIndex) => {
+      const chosen = given ? given.get(question.question) || [] : [];
+      const box = el("div", "q");
+      const head = el("div", "q-head");
+      if (questions.length > 1) head.appendChild(el("span", "q-step", (questionIndex + 1) + "/" + questions.length));
+      head.appendChild(el("span", "q-text", question.question));
+      if (question.multiple) head.appendChild(el("span", "q-hint", "pick any"));
+      box.appendChild(head);
+      if (question.choices.length) {
+        const list = el("div", "q-choices");
+        question.choices.forEach((choice, choiceIndex) => {
+          const node = button("", "q-choice" + (!interactive && chosen.includes(choice.label) ? " on" : ""), () => choose(questionIndex, choice.label));
+          node.dataset.question = questionIndex;
+          node.dataset.label = choice.label;
+          node.disabled = !interactive;
+          node.appendChild(el("span", "key", question.multiple ? (!interactive && chosen.includes(choice.label) ? "✓" : "") : String(choiceIndex + 1)));
+          node.appendChild(el("span", "label", choice.label));
+          if (choice.recommended) node.appendChild(el("span", "best", "Recommended"));
+          list.appendChild(node);
+        });
+        box.appendChild(list);
+      }
+      if (interactive) {
+        const own = el("input", "q-own");
+        own.dataset.question = questionIndex;
+        own.placeholder = question.choices.length ? "Or type your own answer" : "Type your answer";
+        own.addEventListener("input", () => {
+          typed[questionIndex] = own.value;
+          if (!question.multiple && own.value.trim()) picked[questionIndex] = [];
+          refresh();
+        });
+        own.addEventListener("keydown", (event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          if (instant && own.value.trim()) answer(answerText(questions, [[own.value.trim()]]));
+          else submit();
+        });
+        box.appendChild(own);
+      } else {
+        const own = chosen.filter((item) => !question.choices.some((choice) => choice.label === item));
+        if (own.length) box.appendChild(el("div", "q-given", own.join(", ")));
+      }
+      card.appendChild(box);
+    });
+    if (interactive) {
+      const actions = el("div", "q-actions");
+      actions.appendChild(button("Use your best guess", "skip", () => answer(BEST_GUESS)));
+      if (!instant) {
+        sendButton = button("Send answers", "", submit);
+        sendButton.disabled = true;
+        actions.appendChild(sendButton);
+      }
+      card.appendChild(actions);
+      card.pick = (number) => {
+        let target = questions.findIndex((question, index) => !question.multiple && answersNow()[index].length === 0);
+        if (target === -1) target = questions.findIndex((question) => question.multiple);
+        const question = questions[target];
+        if (!question || number < 1 || number > question.choices.length) return false;
+        choose(target, question.choices[number - 1].label);
+        return true;
+      };
+      card.submit = () => { if (!instant && complete()) { submit(); return true; } return false; };
+    }
+    return card;
+  }
+
+  function latestAssistantIndex() {
+    for (let index = state.messages.length - 1; index >= 0; index--) {
+      if (state.messages[index].role === "user") return -1;
+      if (state.messages[index].role === "assistant") return index;
+    }
+    return -1;
+  }
+
+  function refreshQuestions() {
+    const latest = latestAssistantIndex();
+    log.querySelectorAll(".ask-slot").forEach((slot) => {
+      const index = Number(slot.dataset.index);
+      const live = index === latest;
+      const mode = live ? "live" : "done";
+      if (slot.dataset.mode === mode) return;
+      slot.dataset.mode = mode;
+      const message = state.messages[index];
+      const next = state.messages.slice(index + 1).find((later) => later.role === "user");
+      slot.innerHTML = "";
+      const questions = splitOptions(message.text).questions;
+      const card = questionCard(questions, live, next ? parseAnswers(next.text) : null);
+      if (live) { slot.appendChild(card); return; }
+      const more = questions.length > 1 ? " +" + (questions.length - 1) + " more" : "";
+      const summary = button("", "ask-summary", () => { card.classList.toggle("hidden"); summary.classList.toggle("open"); });
+      summary.appendChild(icon("down"));
+      summary.appendChild(el("span", "", "Asked: " + questions[0].question + more));
+      card.classList.add("hidden");
+      slot.appendChild(summary);
+      slot.appendChild(card);
+    });
+  }
+
+  function liveCard() {
+    const card = log.querySelector('.ask-slot[data-mode="live"] .ask:not(.answered)');
+    return card && !$("chat").classList.contains("hidden") ? card : null;
   }
 
   function optionRow(labels) {
@@ -375,7 +599,7 @@
 
   function currentRevision() { return state.preview ? state.preview.revision : 0; }
 
-  function messageNode(message) {
+  function messageNode(message, index) {
     if (message.role === "version") {
       const node = el("div", "msg version" + (message.revision === currentRevision() ? " current" : ""));
       node.dataset.revision = message.revision;
@@ -397,17 +621,52 @@
       node.appendChild(facts);
       return node;
     }
-    const parts = splitOptions(message.text);
-    if (!parts.body && message.role !== "user") return null;
-    const node = el("div", "msg " + message.role);
-    if (message.role === "error") node.textContent = parts.body;
-    else node.innerHTML = rich(parts.body);
-    if (message.images && message.images.length) {
-      const files = el("div", "files");
-      message.images.forEach((name) => files.appendChild(el("span", "", name)));
-      node.appendChild(files);
+    const parts = message.role === "user" ? { body: String(message.text || ""), questions: [] } : splitOptions(message.text);
+    if (!parts.body && !parts.questions.length && message.role !== "user") return null;
+    let node = null;
+    if (parts.body || message.role === "user") {
+      node = el("div", "msg " + message.role);
+      if (message.role === "error") node.textContent = parts.body;
+      else if (message.role === "user" && isAnswerText(parts.body)) {
+        const list = el("div", "answers");
+        parseAnswers(parts.body).forEach((picked, question) => {
+          const row = el("div", "");
+          row.appendChild(el("small", "", question));
+          row.appendChild(el("b", "", picked.join(", ")));
+          list.appendChild(row);
+        });
+        node.appendChild(list);
+      } else node.innerHTML = rich(parts.body);
+      if (message.images && message.images.length) {
+        const files = el("div", "files");
+        message.images.forEach((name) => files.appendChild(el("span", "", name)));
+        node.appendChild(files);
+      }
     }
-    return node;
+    if (!parts.questions.length) return node;
+    const group = document.createDocumentFragment();
+    if (node) group.appendChild(node);
+    const slot = el("div", "ask-slot");
+    slot.dataset.index = index;
+    group.appendChild(slot);
+    return group;
+  }
+
+  function appendStep(message) {
+    let group = log.lastElementChild;
+    if (!group || !group.classList.contains("steps")) {
+      group = el("div", "steps");
+      const head = button("", "", () => group.classList.toggle("open"));
+      head.appendChild(icon("down"));
+      head.appendChild(el("span", ""));
+      group.appendChild(head);
+      group.appendChild(el("ol"));
+      log.appendChild(group);
+    }
+    const list = group.querySelector("ol");
+    list.appendChild(el("li", "", message.text));
+    const count = list.children.length;
+    group.querySelector("button span").textContent = count === 1 ? message.text : count + " steps · " + message.text;
   }
 
   function emptyState() {
@@ -479,11 +738,14 @@
     if (old) old.remove();
     if (state.messages.length && log.querySelector("#empty")) log.innerHTML = "";
     for (let index = renderedCount; index < state.messages.length; index++) {
-      const node = messageNode(state.messages[index]);
+      const message = state.messages[index];
+      if (message.role === "tool") { appendStep(message); continue; }
+      const node = messageNode(message, index);
       if (node) log.appendChild(node);
     }
     renderedCount = state.messages.length;
     log.querySelectorAll(".msg.version button").forEach((node) => { node.disabled = state.busy; });
+    refreshQuestions();
     renderOptions();
     if (!state.messages.length) log.scrollTop = 0;
     else if (stick) log.scrollTop = log.scrollHeight;
@@ -686,13 +948,21 @@
   function renderWorking() {
     $("working").classList.toggle("hidden", !state.busy);
     $("working-text").textContent = state.status || "Working";
-    $("send").disabled = state.busy;
+    $("send").title = working() ? "Queue: sends when the AI finishes (Enter)" : "Send (Enter)";
+    $("enter-does").textContent = working() ? "queue" : "send";
+    $("esc-key").classList.toggle("hidden", !working());
+    promptBox.placeholder = working() ? "Type your next message; it waits until the AI finishes" : "Describe the part you want to print";
     $("undo").disabled = state.busy || !state.can_undo;
     $("redo").disabled = state.busy || !state.can_redo;
     tick();
   }
 
   function tick() {
+    if (sentAt && !starting()) {
+      sentAt = 0;
+      renderWorking();
+      if (!state.busy && !stopped) sendNextQueued();
+    }
     if (!state.busy || !state.started) { $("working-time").textContent = ""; return; }
     const seconds = Math.max(0, Math.round(Date.now() / 1000 - state.started));
     $("working-time").textContent = seconds < 60 ? seconds + " s" : Math.floor(seconds / 60) + " min " + (seconds % 60) + " s";
@@ -721,14 +991,115 @@
     if (tab === "chat" && stick) log.scrollTop = log.scrollHeight;
   }
 
-  function send(text) {
-    const value = (text || "").trim();
-    if ((!value && !attachments.length) || state.busy) return false;
+  const HISTORY_KEY = "ai-designer.history";
+  const START_GRACE_MS = 4000;
+  let queue = [];
+  let sentAt = 0;
+  let wasBusy = false;
+  let stopped = false;
+  let recall = -1;
+  let savedDraft = "";
+  let history = [];
+  try { history = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]").filter((item) => typeof item === "string"); } catch (error) { history = []; }
+
+  function remember(text) {
+    history = history.filter((item) => item !== text).concat([text]).slice(-100);
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch (error) { return; }
+  }
+
+  function starting() { return sentAt > 0 && Date.now() - sentAt < START_GRACE_MS; }
+  function working() { return state.busy || starting(); }
+
+  function postSend(text, files) {
     stick = true;
-    post({ command: "send", text: value, attachments: attachments.map((item) => ({ name: item.name, data: item.data, sketch: item.sketch })) });
-    attachments = [];
-    renderAttachments();
+    sentAt = Date.now();
+    post({ command: "send", text, attachments: files.map((item) => ({ name: item.name, data: item.data, sketch: item.sketch })) });
+    renderWorking();
+  }
+
+  function send(text, fromCard) {
+    const value = (text || "").trim();
+    const files = fromCard ? [] : attachments;
+    if (!value && !files.length) return false;
+    if (!fromCard && value) remember(value);
+    recall = -1;
+    if (!fromCard) { attachments = []; renderAttachments(); }
+    if (working() || queue.length) queue.push({ text: value, attachments: files });
+    else postSend(value, files);
+    renderQueue();
     return true;
+  }
+
+  function sendNextQueued() {
+    const next = queue.shift();
+    renderQueue();
+    if (next) postSend(next.text, next.attachments);
+  }
+
+  function noticeBusy() {
+    if (state.busy) sentAt = 0;
+    const finished = wasBusy && !state.busy;
+    wasBusy = state.busy;
+    if (!finished) return;
+    if (stopped) { stopped = false; return; }
+    sendNextQueued();
+  }
+
+  function stopWork() {
+    if (!working()) return;
+    stopped = state.busy;
+    sentAt = 0;
+    if (queue.length) {
+      const texts = queue.map((item) => item.text).concat([promptBox.value]).filter((text) => text.trim());
+      queue.forEach((item) => { attachments = attachments.concat(item.attachments); });
+      queue = [];
+      promptBox.value = texts.join("\n\n");
+      autoGrow();
+      renderQueue();
+      renderAttachments();
+    }
+    post({ command: "stop" });
+    renderWorking();
+  }
+
+  function renderQueue() {
+    const box = $("queue");
+    box.innerHTML = "";
+    if (!queue.length) return;
+    box.appendChild(el("div", "title", "Queued · sends when the AI finishes"));
+    queue.forEach((item, index) => {
+      const row = el("div", "queued");
+      row.appendChild(el("span", "text", (item.attachments.length ? "📎 " : "") + (item.text || "Attached files")));
+      const edit = button("", "plain", () => {
+        queue.splice(index, 1);
+        promptBox.value = promptBox.value.trim() ? item.text + "\n\n" + promptBox.value : item.text;
+        attachments = item.attachments.concat(attachments);
+        renderQueue();
+        renderAttachments();
+        autoGrow();
+        promptBox.focus();
+      });
+      edit.title = "Edit";
+      edit.appendChild(icon("pen"));
+      const remove = button("", "plain", () => { queue.splice(index, 1); renderQueue(); });
+      remove.title = "Remove from the queue";
+      remove.appendChild(icon("x"));
+      row.appendChild(edit);
+      row.appendChild(remove);
+      box.appendChild(row);
+    });
+  }
+
+  function recallStep(step) {
+    if (!history.length) return;
+    if (recall === -1 && step === 1) return;
+    const next = recall === -1 ? history.length - 1 : recall + step;
+    if (recall === -1) savedDraft = promptBox.value;
+    recall = next < 0 ? 0 : next >= history.length ? -1 : next;
+    promptBox.value = recall === -1 ? savedDraft : history[recall];
+    autoGrow();
+    const at = step === -1 ? 0 : promptBox.value.length;
+    promptBox.setSelectionRange(at, at);
   }
 
   function renderAttachments() {
@@ -1034,16 +1405,20 @@
     if (message.type === "state") {
       const switched = message.design.id !== state.design.id;
       Object.assign(state, message);
-      if (switched) { view = "3d"; stick = true; }
+      if (switched) { view = "3d"; stick = true; queue = []; renderQueue(); }
       renderAll(switched);
+      noticeBusy();
     } else if (message.type === "message") {
       state.messages.push(message.message);
       renderLog(false);
+      const wanted = message.message.role === "assistant" ? splitOptions(message.message.text).view : "";
+      if (wanted && wanted !== view) { view = wanted; renderStage(); }
     } else if (message.type === "busy") {
       state.busy = message.busy;
       state.status = message.status;
       state.started = message.started;
       renderWorking();
+      noticeBusy();
     } else if (message.type === "image") {
       waiting.delete(message.key);
       images.set(message.key, message.data);
@@ -1061,17 +1436,31 @@
     if (send(promptBox.value)) { promptBox.value = ""; autoGrow(); }
   });
   promptBox.addEventListener("keydown", (event) => {
+    const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey;
+    const value = promptBox.value;
+    const collapsed = promptBox.selectionStart === promptBox.selectionEnd;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       $("send").click();
+    } else if (event.key === "Escape" && (working() || recall !== -1)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (working()) stopWork();
+      else { recall = -1; promptBox.value = savedDraft; autoGrow(); }
+    } else if (event.key === "ArrowUp" && plain && collapsed && !value.slice(0, promptBox.selectionStart).includes("\n") && (recall !== -1 || !value.trim())) {
+      event.preventDefault();
+      recallStep(-1);
+    } else if (event.key === "ArrowDown" && plain && recall !== -1 && !value.slice(promptBox.selectionEnd).includes("\n")) {
+      event.preventDefault();
+      recallStep(1);
     }
   });
-  promptBox.addEventListener("input", autoGrow);
+  promptBox.addEventListener("input", () => { recall = -1; autoGrow(); });
   promptBox.addEventListener("paste", (event) => {
     const files = Array.from(event.clipboardData ? event.clipboardData.files : []);
     if (files.length) { event.preventDefault(); addFiles(files); }
   });
-  $("stop").addEventListener("click", () => post({ command: "stop" }));
+  $("stop").addEventListener("click", stopWork);
   $("attach").addEventListener("click", () => $("file").click());
   $("file").addEventListener("change", (event) => { addFiles(Array.from(event.target.files || [])); event.target.value = ""; });
   $("draw").addEventListener("click", openSketch);
@@ -1112,10 +1501,18 @@
     else post({ command: action });
   }));
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    const typing = event.target instanceof HTMLElement && Boolean(event.target.closest("input, textarea, select"));
+    if (event.key !== "Escape") {
+      const card = !typing && !sheet && !event.ctrlKey && !event.metaKey && !event.altKey ? liveCard() : null;
+      if (!card) return;
+      if (/^[1-9]$/.test(event.key) && card.pick(Number(event.key))) event.preventDefault();
+      else if (event.key === "Enter" && card.submit()) event.preventDefault();
+      return;
+    }
     if (!$("lightbox").classList.contains("hidden")) $("lightbox").classList.add("hidden");
     else if (sheet) closeSheet();
-    else $("menu").classList.add("hidden");
+    else if (!$("menu").classList.contains("hidden")) $("menu").classList.add("hidden");
+    else if (working()) stopWork();
   });
 
   let dragDepth = 0;

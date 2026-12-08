@@ -1,13 +1,17 @@
 import { parentPort } from 'worker_threads'
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { analysePrintability } from '@shared/printability'
-import type { ColorPart, MeshStats, PrintCheck } from '@shared/types'
-import { Triangle, analyseMesh, readStl, writeBinaryStl } from './mesh'
+import type { ColorPart, MeshStats, PrintCheck, PrintObjectDecision, PrintSetup } from '@shared/types'
+import { Triangle, analyseMesh, readStl, splitIntoPieces, write3mf, writeBinaryStl } from './mesh'
 import { combineStats } from './meshStats'
+import { PrintObjectInput, PrintPaint, PrintProjectJob, buildPrintProject, painterFrom, printDecisions } from './printProject'
 
 export type MeshJob =
   | { kind: 'finalize'; passes: { color: string; path: string }[]; checkPrint: boolean }
   | { kind: 'merge'; stls: Uint8Array[] }
+  | { kind: 'printDecisions'; objects: PrintObjectInput[]; setup: PrintSetup }
+  | { kind: 'printProject'; job: PrintProjectJob; outputPath: string }
+  | { kind: 'plain3mf'; parts: { color: string; stl: Uint8Array }[]; name: string; paint: PrintPaint | null; outputPath: string }
 
 export interface FinalizedMesh {
   parts: ColorPart[]
@@ -41,9 +45,29 @@ function finalize(passes: { color: string; path: string }[], checkPrint: boolean
 
 const merge = (stls: Uint8Array[]): Uint8Array => writeBinaryStl(stls.flatMap((stl) => readStl(stl)))
 
+function savePrintProject(job: PrintProjectJob, outputPath: string): { summary: string; decisions: PrintObjectDecision[] } {
+  const { archive, summary, decisions } = buildPrintProject(job)
+  writeFileSync(outputPath, archive)
+  return { summary, decisions }
+}
+
+function savePlain3mf(parts: { color: string; stl: Uint8Array }[], name: string, paint: PrintPaint | null, outputPath: string): null {
+  const pieces = splitIntoPieces(parts.map((part) => ({ color: part.color, triangles: readStl(part.stl) })), name)
+  writeFileSync(outputPath, write3mf(pieces, name, painterFrom(paint)))
+  return null
+}
+
+function runJob(job: MeshJob): unknown {
+  if (job.kind === 'finalize') return finalize(job.passes, job.checkPrint)
+  if (job.kind === 'merge') return merge(job.stls)
+  if (job.kind === 'printDecisions') return printDecisions(job.objects, job.setup)
+  if (job.kind === 'printProject') return savePrintProject(job.job, job.outputPath)
+  return savePlain3mf(job.parts, job.name, job.paint, job.outputPath)
+}
+
 parentPort?.on('message', ({ id, job }: { id: number; job: MeshJob }) => {
   try {
-    const result = job.kind === 'finalize' ? finalize(job.passes, job.checkPrint) : merge(job.stls)
+    const result = runJob(job)
     parentPort?.postMessage({ id, result })
   } catch (error) {
     parentPort?.postMessage({ id, error: (error as Error).message })

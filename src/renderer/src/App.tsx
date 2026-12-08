@@ -19,12 +19,11 @@ import {
 } from '@shared/scad'
 import { plateFitProblem } from '@shared/printers'
 import { printFixRequest } from '@shared/printability'
-import { withExtraImage } from '@shared/chat'
+import { parseReply, withExtraImage } from '@shared/chat'
 import type { OpenscadStatus } from '@shared/openscad'
 import { OpenscadNotice } from './components/OpenscadNotice'
 import { PaintRule, PaintedTriangle, paintColors } from '@shared/paint'
-import type { ChatAttachments, ChatMessage, ColorPart, RenderedObject, SlicerApp, Vector3, HistoryEntry, MenuCommand, MeshStats, Operation, PlateSize, PrintCheck, PrintIssue, ProjectState, RenderMessage, Settings } from '@shared/types'
-import { SLICER_APP_LABEL } from '@shared/types'
+import type { ChatAttachments, ChatMessage, ColorPart, RenderedObject, Vector3, HistoryEntry, MenuCommand, MeshStats, Operation, PlateSize, PrintCheck, PrintIssue, ProjectState, RenderMessage, Settings, ViewName } from '@shared/types'
 import { useAiActivity } from './components/AiActivity'
 import { ChatPanel } from './components/ChatPanel'
 import { CodeEditor } from './components/CodeEditor'
@@ -33,7 +32,7 @@ import { OpsPanel } from './components/OpsPanel'
 import { ParamsPanel } from './components/ParamsPanel'
 import { prepareImage } from './lib/images'
 import { SettingsDialog } from './components/SettingsDialog'
-import { SlicerDialog } from './components/SlicerDialog'
+import { PrintDialog } from './components/PrintDialog'
 import { ProjectPanel } from './components/ProjectPanel'
 import { PrintCheckBadge } from './components/PrintCheck'
 import { PartAction, Viewer } from './components/Viewer'
@@ -46,6 +45,7 @@ import { convertSvg } from './lib/svgArtwork'
 type LeftTab = 'project' | 'params' | 'code' | 'ops' | 'history'
 
 const EMPTY_ATTACHMENTS: ChatAttachments = { images: [], pins: [] }
+const VIEW_HOLD_MS = 5000
 
 const STALE_PREVIEW_LABEL = 'Showing the last version that worked'
 const STALE_EXPORT_REASON = 'Fix the model first; the picture shows an older version.'
@@ -77,7 +77,7 @@ export function App() {
   const [selectedOpId, setSelectedOpId] = useState<string | null>(null)
   const [attachments, setAttachments] = useState<ChatAttachments>(EMPTY_ATTACHMENTS)
   const [showSettings, setShowSettings] = useState(false)
-  const [slicerApp, setSlicerApp] = useState<SlicerApp | null>(null)
+  const [printOpen, setPrintOpen] = useState(false)
   const [exportMenu, setExportMenu] = useState(false)
   const [plate, setPlate] = useState<PlateSize | null>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
@@ -95,6 +95,8 @@ export function App() {
   const movedCode = useRef<string | null>(null)
   const activity = useAiActivity(messages, busy)
   const viewer = useRef<ModelViewer | null>(null)
+  const requestedView = useRef<ViewName | null>(null)
+  const requestedPart = useRef<string | null>(null)
   const renderToken = useRef(0)
   const latest = useRef({ code, ops, part, plate })
   latest.current = { code, ops, part, plate }
@@ -204,6 +206,19 @@ export function App() {
   )
 
   const parts = findParts(code).parts
+
+  useEffect(() => {
+    const wanted = requestedPart.current
+    if (busy || !wanted) return
+    const match = parts.find((name) => name.toLowerCase() === wanted.toLowerCase())
+    if (!match) return
+    requestedPart.current = null
+    setPart(match)
+  }, [busy, parts])
+
+  useEffect(() => {
+    if (!busy && requestedView.current) viewer.current?.setView(requestedView.current)
+  }, [model, busy])
 
   useEffect(() => {
     if (!project) {
@@ -325,10 +340,28 @@ export function App() {
 
   useEffect(() => {
     return window.studio.ai.onEvent((event) => {
-      if (event.type === 'message') setMessages((current) => [...current, event.message])
+      if (event.type === 'message') {
+        setMessages((current) => [...current, event.message])
+        if (event.message.role === 'assistant') {
+          const reply = parseReply(event.message.text)
+          if (reply.view) {
+            requestedView.current = reply.view
+            viewer.current?.setView(reply.view)
+          }
+          if (reply.part) requestedPart.current = reply.part
+        }
+      }
       if (event.type === 'busy') {
         setBusy(event.busy)
-        if (!event.busy) {
+        if (event.busy) requestedView.current = null
+        else {
+          const view = requestedView.current
+          if (view) {
+            viewer.current?.setView(view)
+            setTimeout(() => {
+              if (requestedView.current === view) requestedView.current = null
+            }, VIEW_HOLD_MS)
+          }
           window.studio.project.history().then(setHistory).catch(() => undefined)
           window.studio.project.paintRules().then(setPaintRules).catch(() => undefined)
         }
@@ -446,7 +479,7 @@ export function App() {
     []
   )
 
-  const sendChat = async (prompt: string, extra?: ChatAttachments): Promise<void> => {
+  const sendChat = async (prompt: string, extra?: ChatAttachments, keepComposer = false): Promise<void> => {
     if (busy) {
       toast('The AI is still working on the last request. Wait for it or press Stop.')
       return
@@ -455,7 +488,7 @@ export function App() {
     try {
       await window.studio.ai.send({ prompt, ops, part, code, attachments: payload })
       setSavedCode(code)
-      setAttachments(EMPTY_ATTACHMENTS)
+      if (!keepComposer) setAttachments(EMPTY_ATTACHMENTS)
     } catch (error) {
       toast((error as Error).message, 'error')
     }
@@ -601,7 +634,7 @@ export function App() {
     if (command.type === 'save') saveExplicit()
     if (command.type === 'saveAs') saveAs()
     if (command.type === 'export') exportMesh(command.format)
-    if (command.type === 'slicer' && !refuseStaleExport()) setSlicerApp(command.app)
+    if (command.type === 'print' && !refuseStaleExport()) setPrintOpen(true)
     if (command.type === 'closeProject') {
       canLeaveProject().then((leave) => {
         if (leave) closeProject()
@@ -656,6 +689,8 @@ export function App() {
           }}
           onSettings={() => setShowSettings(true)}
           aiProblem={aiProblem}
+          settings={settings}
+          onChangeSettings={updateSettings}
         />
         {settingsDialog}
         <OpenscadNotice status={openscad} onRetry={downloadOpenscad} />
@@ -679,31 +714,29 @@ export function App() {
     window.studio.project.savePaint(next).catch((error: Error) => toast(error.message, 'error'))
   }
 
-  const exportMenuElement = (
+  const openPrintDialog = (): void => {
+    setExportMenu(false)
+    if (!refuseStaleExport()) setPrintOpen(true)
+  }
+
+  const exportMenuElement = simple ? (
+    <button className="primary" disabled={stalePreview} title={stalePreview ? STALE_EXPORT_REASON : undefined} onClick={openPrintDialog}>
+      Save for printing
+    </button>
+  ) : (
     <div className="menu">
-      <button className={simple ? 'primary' : ''} onClick={() => setExportMenu(!exportMenu)}>
-        {simple ? 'Save for printing ▾' : 'Export ▾'}
-      </button>
+      <button onClick={() => setExportMenu(!exportMenu)}>Export ▾</button>
       {exportMenu && (
         <div className="menu-items" onMouseLeave={() => setExportMenu(false)}>
           {stalePreview && <div className="stale-preview-reason">{STALE_EXPORT_REASON}</div>}
-          {(['bambu', 'snapmaker', 'orca'] as SlicerApp[]).map((app) => (
-            <button
-              key={app}
-              disabled={stalePreview}
-              onClick={() => {
-                setExportMenu(false)
-                setSlicerApp(app)
-              }}
-            >
-              {SLICER_APP_LABEL[app]} project
-            </button>
-          ))}
+          <button disabled={stalePreview} onClick={openPrintDialog}>
+            Save for printing...
+          </button>
           <button disabled={stalePreview} onClick={() => exportMesh('stl')}>
-            STL (any printer)
+            STL (shape only)
           </button>
           <button disabled={stalePreview} onClick={() => exportMesh('3mf')}>
-            3MF (any printer, keeps colours)
+            3MF (shape and colours only)
           </button>
         </div>
       )}
@@ -929,7 +962,8 @@ export function App() {
             attachments={attachments}
             onAttachmentsChange={setAttachments}
             settings={settings}
-            onSend={(prompt) => sendChat(prompt)}
+            key={project.dir}
+            onSend={(prompt, queued) => sendChat(prompt, queued, Boolean(queued))}
             onStop={() => window.studio.ai.stop()}
             onClear={async () => {
               await window.studio.ai.clear()
@@ -942,23 +976,29 @@ export function App() {
       </main>
       {settingsDialog}
       <OpenscadNotice status={openscad} onRetry={downloadOpenscad} />
-      {slicerApp && (
-        <SlicerDialog
-          app={slicerApp}
+      {printOpen && (
+        <PrintDialog
           projectName={project.name}
           parts={parts}
           currentPart={part}
           modelColors={modelColors}
-          saved={settings.slicerPreferences?.[slicerApp] ?? null}
-          onSavePreferences={(preferences) => updateSettings({ slicerPreferences: { ...settings.slicerPreferences, [slicerApp]: preferences } })}
-          onClose={() => setSlicerApp(null)}
-          onExport={async ({ openAfterSave, ...choice }) => {
+          preferences={settings.printPreferences}
+          slicerPreferences={settings.slicerPreferences ?? {}}
+          onSavePreferences={(printPreferences) => updateSettings({ printPreferences })}
+          onSaveSlicerPreferences={(app, preferences) => updateSettings({ slicerPreferences: { ...settings.slicerPreferences, [app]: preferences } })}
+          onClose={() => setPrintOpen(false)}
+          onAnalyse={(objects, setup) => window.studio.slicer.analyse({ objects, setup, code, ops })}
+          onSaveStl={() => {
+            setPrintOpen(false)
+            exportMesh('stl')
+          }}
+          onSave={async ({ openAfterSave, ...choice }) => {
             const partNames = [...new Set(choice.objects.map((object) => object.part).filter(Boolean))]
             const fileName = [project.name, ...partNames].join(' - ')
             const outputPath = await window.studio.slicer.chooseOutput(fileName)
-            if (!outputPath) throw new Error('Export cancelled')
+            if (!outputPath) throw new Error('Save cancelled')
             const summary = await window.studio.slicer.exportProject({
-              request: { ...choice, app: slicerApp, outputPath, title: project.name },
+              request: { ...choice, outputPath, title: project.name, plate: { x: effectivePlate.x, y: effectivePlate.y } },
               code,
               ops
             })

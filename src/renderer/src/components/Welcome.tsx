@@ -1,9 +1,10 @@
-import { useState } from 'react'
-import type { ChatAttachments } from '@shared/types'
+import { useEffect, useState } from 'react'
+import type { ChatAttachments, RecentProject, Settings } from '@shared/types'
 import { TEMPLATES } from '@shared/templates'
 import type { DesignTemplate } from '@shared/templates'
 import { AI_OPTIONAL_REMINDER } from '@shared/aiReadiness'
 import { formatFileSize, readChatFiles } from '../lib/chatFiles'
+import { AiPicker } from './AiPicker'
 
 interface Props {
   recent: string[]
@@ -15,6 +16,8 @@ interface Props {
   onOpenRecent(dir: string): void
   onSettings(): void
   aiProblem: string | null
+  settings: Settings
+  onChangeSettings(update: Partial<Settings>): void
 }
 
 const IDEAS = [
@@ -26,12 +29,35 @@ const IDEAS = [
   'A cable organiser clip for 5 cables, 6 mm thick each'
 ]
 
-export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, onOpen, onImport, onOpenRecent, onSettings, aiProblem }: Props) {
+function editedAgo(time: number): string {
+  const minutes = Math.round((Date.now() - time) / 60000)
+  if (minutes < 1) return 'Edited just now'
+  if (minutes < 60) return `Edited ${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `Edited ${hours} h ago`
+  const days = Math.round(hours / 24)
+  if (days < 30) return `Edited ${days} day${days === 1 ? '' : 's'} ago`
+  return `Edited ${new Date(time).toLocaleDateString()}`
+}
+
+export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, onOpen, onImport, onOpenRecent, onSettings, aiProblem, settings, onChangeSettings }: Props) {
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
   const [images, setImages] = useState<ChatAttachments['images']>([])
   const [files, setFiles] = useState<NonNullable<ChatAttachments['files']>>([])
   const [openingTemplateId, setOpeningTemplateId] = useState<string | null>(null)
+  const [recentProjects, setRecentProjects] = useState<RecentProject[]>([])
+
+  useEffect(() => {
+    let current = true
+    window.studio.project
+      .recent()
+      .then((list) => current && setRecentProjects(list))
+      .catch(() => current && setRecentProjects([]))
+    return () => {
+      current = false
+    }
+  }, [recent])
 
   const startFromTemplate = async (template: DesignTemplate): Promise<void> => {
     if (openingTemplateId) return
@@ -97,6 +123,10 @@ export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, o
             }
           }}
         />
+        <div className="welcome-ai-picker">
+          <span>AI</span>
+          <AiPicker settings={settings} onSettings={onChangeSettings} />
+        </div>
         {aiProblem && (
           <p className="welcome-ai-note">
             {aiProblem}{' '}
@@ -146,6 +176,19 @@ export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, o
             Make it →
           </button>
         </div>
+        {recentProjects.length > 0 && (
+          <section className="recent">
+            <h3>Recent projects</h3>
+            <div className="recent-grid">
+              {recentProjects.slice(0, 8).map((project) => (
+                <button key={project.dir} className="recent-item" title={project.dir} onClick={() => onOpenRecent(project.dir)}>
+                  <span>{project.name}</span>
+                  <small>{editedAgo(project.modifiedAt)}</small>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         <div className="ideas">
           {IDEAS.map((idea) => (
             <button key={idea} className="idea" onClick={() => setPrompt(idea)}>
@@ -180,17 +223,6 @@ export function Welcome({ recent, onStart, onStartFromTemplate, onCreateEmpty, o
           <button onClick={onOpen}>Open a project</button>
           <button onClick={onSettings}>Settings</button>
         </div>
-        {recent.length > 0 && (
-          <div className="recent">
-            <h3>Recent</h3>
-            {recent.slice(0, 6).map((dir) => (
-              <button key={dir} className="recent-item" onClick={() => onOpenRecent(dir)}>
-                <span>{dir.split(/[\\/]/).pop()}</span>
-                <small>{dir}</small>
-              </button>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   )

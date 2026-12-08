@@ -1,8 +1,7 @@
 import { BrowserWindow, Menu, MenuItemConstructorOptions, app, dialog, shell } from 'electron'
 import { existsSync } from 'fs'
 import { basename } from 'path'
-import type { MenuCommand, SlicerApp, ViewName } from '@shared/types'
-import { SLICER_APP_LABEL } from '@shared/types'
+import type { MenuCommand, ViewName } from '@shared/types'
 import { isDraft } from './project'
 import { loadSettings } from './settings'
 
@@ -53,10 +52,7 @@ export function buildAppMenu(window: BrowserWindow, projectDir: string | null): 
           label: '&Export',
           enabled: projectOpen,
           submenu: [
-            ...(['bambu', 'snapmaker', 'orca'] as SlicerApp[]).map((app) => ({
-              label: `${SLICER_APP_LABEL[app]} Project...`,
-              click: () => send({ type: 'slicer', app })
-            })),
+            { label: 'Save for &Printing...', accelerator: 'CmdOrCtrl+P', click: () => send({ type: 'print' }) },
             { label: 'STL File (any printer)...', accelerator: 'CmdOrCtrl+E', click: () => send({ type: 'export', format: 'stl' }) },
             { label: '3MF File (any printer, keeps colours)...', accelerator: 'CmdOrCtrl+Shift+E', click: () => send({ type: 'export', format: '3mf' }) }
           ]

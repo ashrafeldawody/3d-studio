@@ -62,6 +62,9 @@ const DEFAULTS: Settings = {
   agyModel: '',
   openrouterApiKey: '',
   openrouterModel: 'anthropic/claude-sonnet-5.5',
+  localUrl: '',
+  localModel: '',
+  aiBuildMode: 'auto',
   aiProvider: 'auto' as Settings['aiProvider'],
   autoRender: true,
   autoFixRenderErrors: true,
@@ -74,6 +77,7 @@ const DEFAULTS: Settings = {
   printerName: '',
   recentProjects: [],
   slicerPreferences: {},
+  printPreferences: null,
   fitClearance: 0
 }
 

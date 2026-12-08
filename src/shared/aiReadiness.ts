@@ -5,7 +5,7 @@ export interface AiReadiness {
   problem: string
 }
 
-type CliProvider = Exclude<AiProvider, 'openrouter'>
+type CliProvider = Exclude<AiProvider, 'openrouter' | 'local'>
 
 const CLI_PROGRAMS: Record<CliProvider, { name: string; path: 'claudePath' | 'codexPath' | 'grokPath' | 'agyPath' }> = {
   'claude-code': { name: 'Claude Code', path: 'claudePath' },
@@ -21,6 +21,7 @@ export function aiReadiness(settings: Settings, programFound: (program: string) 
     if (settings.openrouterApiKey.trim()) return READY
     return { ready: false, problem: 'The assistant needs an OpenRouter key before it can design for you.' }
   }
+  if (settings.aiProvider === 'local') return READY
   const program = CLI_PROGRAMS[settings.aiProvider]
   if (!program || programFound(settings[program.path])) return READY
   return { ready: false, problem: `The assistant is set to ${program.name}, but that program was not found on this computer.` }

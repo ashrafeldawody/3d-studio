@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AiProvider, ChatAttachments, ChatImage, ClaudeEffort, ChatMessage, CliAgent, OpenRouterModel, Settings } from '@shared/types'
-import { imageFileName, outlineRequest, stripOutlineRequests } from '@shared/chat'
+import { KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from 'react'
+import type { ChatAttachments, ChatImage, ChatMessage, Settings } from '@shared/types'
+import { imageFileName, recallPrompt } from '@shared/chat'
 import { formatFileSize, readChatFiles } from '../lib/chatFiles'
 import { AiActivityState, AiStatusCard } from './AiActivity'
+import { ChatMessageList } from './ChatMessages'
+import { AiPicker } from './AiPicker'
 
 interface Props {
   messages: ChatMessage[]
@@ -11,56 +13,110 @@ interface Props {
   settings: Settings
   attachments: ChatAttachments
   onAttachmentsChange(attachments: ChatAttachments): void
-  onSend(prompt: string): void
+  onSend(prompt: string, queued?: ChatAttachments): void
   onStop(): void
   onClear(): void
   onSettings(update: Partial<Settings>): void
   onOpenSettings(): void
 }
 
-const CLAUDE_MODELS = [
-  { id: '', label: 'Default model' },
-  { id: 'fable', label: 'Fable' },
-  { id: 'opus', label: 'Opus' },
-  { id: 'sonnet', label: 'Sonnet' },
-  { id: 'haiku', label: 'Haiku' }
-]
+interface QueuedMessage {
+  id: number
+  prompt: string
+  attachments: ChatAttachments
+}
 
-const CLAUDE_EFFORTS: { id: ClaudeEffort; label: string }[] = [
-  { id: '', label: 'Default effort' },
-  { id: 'low', label: 'Low effort' },
-  { id: 'medium', label: 'Medium effort' },
-  { id: 'high', label: 'High effort' },
-  { id: 'xhigh', label: 'Extra high effort' },
-  { id: 'max', label: 'Max effort' }
-]
+const HISTORY_KEY = 'studio.chatHistory'
+const HISTORY_LIMIT = 100
+const START_GRACE_MS = 4000
+const NO_ATTACHMENTS: ChatAttachments = { images: [], pins: [] }
+
+function loadHistory(): string[] {
+  try {
+    const stored = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]')
+    return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function remember(history: string[], prompt: string): string[] {
+  const next = [...history.filter((item) => item !== prompt), prompt].slice(-HISTORY_LIMIT)
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
+  return next
+}
+
+const isEmptyAttachments = (attachments: ChatAttachments): boolean => !attachments.images.length && !attachments.pins.length && !(attachments.files ?? []).length
+
+function mergeAttachments(first: ChatAttachments, second: ChatAttachments): ChatAttachments {
+  const pins = [...first.pins]
+  for (const pin of second.pins) pins.push({ ...pin, id: pins.reduce((highest, item) => Math.max(highest, item.id), 0) + 1 })
+  return { images: [...first.images, ...second.images], pins, files: [...(first.files ?? []), ...(second.files ?? [])] }
+}
+
+const caretOnFirstLine = (field: HTMLTextAreaElement): boolean => !field.value.slice(0, field.selectionStart).includes('\n')
+const caretOnLastLine = (field: HTMLTextAreaElement): boolean => !field.value.slice(field.selectionEnd).includes('\n')
 
 export function ChatPanel({ messages, busy, activity, settings, attachments, onAttachmentsChange, onSend, onStop, onClear, onSettings, onOpenSettings }: Props) {
   const [draft, setDraft] = useState('')
-  const [models, setModels] = useState<OpenRouterModel[]>([])
-  const [modelFilter, setModelFilter] = useState('')
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [modelError, setModelError] = useState<string | null>(null)
+  const [queue, setQueue] = useState<QueuedMessage[]>([])
+  const [recallIndex, setRecallIndex] = useState(-1)
+  const [starting, setStarting] = useState(false)
+  const history = useRef<string[]>(loadHistory())
+  const savedDraft = useRef('')
+  const queueRef = useRef(queue)
+  queueRef.current = queue
+  const wasBusy = useRef(busy)
+  const stopped = useRef(false)
+  const nextId = useRef(1)
+  const composer = useRef<HTMLTextAreaElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
-  }, [messages, busy, activity.step])
+  }, [messages, busy, activity.step, queue.length])
+
+  const sendNow = (prompt: string, queued?: ChatAttachments): void => {
+    setStarting(true)
+    onSend(prompt, queued)
+  }
+
+  const sendNextQueued = (): void => {
+    const [next, ...rest] = queueRef.current
+    if (!next) return
+    queueRef.current = rest
+    setQueue(rest)
+    sendNow(next.prompt, next.attachments)
+  }
 
   useEffect(() => {
-    if (settings.aiProvider !== 'openrouter' || models.length) return
-    window.studio.ai
-      .models()
-      .then(setModels)
-      .catch((error) => setModelError(error.message))
-  }, [settings.aiProvider])
+    const finished = wasBusy.current && !busy
+    wasBusy.current = busy
+    if (busy) setStarting(false)
+    if (!finished) return
+    if (stopped.current) {
+      stopped.current = false
+      return
+    }
+    sendNextQueued()
+  }, [busy])
 
-  const filtered = useMemo(() => {
-    const term = modelFilter.toLowerCase()
-    return models.filter((model) => model.tools && (model.id.toLowerCase().includes(term) || model.name.toLowerCase().includes(term))).slice(0, 80)
-  }, [models, modelFilter])
+  useEffect(() => {
+    if (!starting) return
+    const timer = setTimeout(() => {
+      setStarting(false)
+      if (!wasBusy.current) sendNextQueued()
+    }, START_GRACE_MS)
+    return () => clearTimeout(timer)
+  }, [starting])
 
-  const current = models.find((model) => model.id === settings.openrouterModel)
+  useEffect(() => {
+    const field = composer.current
+    if (!field) return
+    field.style.height = 'auto'
+    field.style.height = `${Math.min(240, field.scrollHeight + 2)}px`
+  }, [draft])
+
 
   const [dropping, setDropping] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
@@ -118,14 +174,105 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
   const attachedFiles = attachments.files ?? []
   const hasAttachments = attachments.images.length > 0 || attachments.pins.length > 0 || attachedFiles.length > 0
 
+  const needsKey = settings.aiProvider === 'openrouter' && !settings.openrouterApiKey
+  const working = busy || starting
+
+  const submitText = (text: string, withAttachments: boolean): void => {
+    const prompt = text.trim() || (withAttachments && hasAttachments ? 'See the attached files, images and pins.' : '')
+    if (!prompt) return
+    if (withAttachments) history.current = remember(history.current, prompt)
+    setRecallIndex(-1)
+    if (working || queueRef.current.length) {
+      const item = { id: nextId.current++, prompt, attachments: withAttachments ? attachments : NO_ATTACHMENTS }
+      queueRef.current = [...queueRef.current, item]
+      setQueue(queueRef.current)
+      if (withAttachments && hasAttachments) onAttachmentsChange(NO_ATTACHMENTS)
+      return
+    }
+    sendNow(prompt, withAttachments ? undefined : NO_ATTACHMENTS)
+  }
+
   const submit = (): void => {
-    const prompt = draft.trim() || (hasAttachments ? 'See the attached files, images and pins.' : '')
-    if (!prompt || busy) return
-    onSend(prompt)
+    if (needsKey || (!draft.trim() && !hasAttachments)) return
+    submitText(draft, true)
     setDraft('')
   }
 
-  const needsKey = settings.aiProvider === 'openrouter' && !settings.openrouterApiKey
+  const unqueue = (item: QueuedMessage): void => {
+    queueRef.current = queueRef.current.filter((queued) => queued.id !== item.id)
+    setQueue(queueRef.current)
+  }
+
+  const editQueued = (item: QueuedMessage): void => {
+    unqueue(item)
+    setDraft((current) => (current.trim() ? `${item.prompt}\n\n${current}` : item.prompt))
+    if (!isEmptyAttachments(item.attachments)) onAttachmentsChange(mergeAttachments(item.attachments, attachmentsRef.current))
+    composer.current?.focus()
+  }
+
+  const stop = (): void => {
+    if (!working) return
+    const waiting = queueRef.current
+    stopped.current = busy
+    if (waiting.length) {
+      queueRef.current = []
+      setQueue([])
+      setDraft((current) => [...waiting.map((item) => item.prompt), current].filter((text) => text.trim()).join('\n\n'))
+      const restored = waiting.reduce((all, item) => mergeAttachments(all, item.attachments), NO_ATTACHMENTS)
+      if (!isEmptyAttachments(restored)) onAttachmentsChange(mergeAttachments(restored, attachmentsRef.current))
+    }
+    setStarting(false)
+    onStop()
+  }
+
+  const recall = (step: -1 | 1): void => {
+    const next = recallPrompt(history.current, recallIndex, step)
+    if (next === recallIndex) return
+    if (recallIndex === -1) savedDraft.current = draft
+    setRecallIndex(next)
+    setDraft(next === -1 ? savedDraft.current : history.current[next])
+    requestAnimationFrame(() => {
+      const field = composer.current
+      if (field) field.selectionStart = field.selectionEnd = step === -1 ? 0 : field.value.length
+    })
+  }
+
+  const onComposerKey = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
+    const field = event.currentTarget
+    const plain = !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      submit()
+    } else if (event.key === 'Escape') {
+      if (working) {
+        event.preventDefault()
+        stop()
+      } else if (recallIndex !== -1) {
+        event.preventDefault()
+        setRecallIndex(-1)
+        setDraft(savedDraft.current)
+      }
+    } else if (event.key === 'ArrowUp' && plain && field.selectionStart === field.selectionEnd && caretOnFirstLine(field) && (recallIndex !== -1 || !draft.trim())) {
+      event.preventDefault()
+      recall(-1)
+    } else if (event.key === 'ArrowDown' && plain && recallIndex !== -1 && caretOnLastLine(field)) {
+      event.preventDefault()
+      recall(1)
+    }
+  }
+
+  useEffect(() => {
+    if (!working) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.target === composer.current || document.querySelector('.modal-backdrop')) return
+      const focused = document.activeElement
+      if (!focused?.closest('.chat-panel')) return
+      event.preventDefault()
+      stop()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
 
   return (
     <div
@@ -150,70 +297,7 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
     >
       {dropping && <div className="chat-drop-hint">Drop to attach to the chat</div>}
       <div className="chat-header">
-        <select value={settings.aiProvider} onChange={(event) => onSettings({ aiProvider: event.target.value as AiProvider })}>
-          <option value="openrouter">OpenRouter</option>
-          <option value="claude-code">Claude Code CLI</option>
-          <option value="codex">Codex CLI</option>
-          <option value="grok">Grok CLI</option>
-          <option value="agy">Antigravity CLI</option>
-        </select>
-        {settings.aiProvider === 'openrouter' ? (
-          <div className="model-picker">
-            <button className="model-button" onClick={() => setPickerOpen(!pickerOpen)} title={settings.openrouterModel}>
-              {current?.name ?? settings.openrouterModel}
-              {current?.vision ? ' 👁' : ''}
-            </button>
-            {pickerOpen && (
-              <div className="model-dropdown">
-                <input autoFocus placeholder="Search models with tool support" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)} />
-                {modelError && <div className="error-text">{modelError}</div>}
-                <div className="model-list">
-                  {filtered.map((model) => (
-                    <button
-                      key={model.id}
-                      className={model.id === settings.openrouterModel ? 'active' : ''}
-                      onClick={() => {
-                        onSettings({ openrouterModel: model.id })
-                        setPickerOpen(false)
-                      }}
-                    >
-                      <span>{model.name}</span>
-                      <small>
-                        {model.id}
-                        {model.vision ? ' · sees images' : ''}
-                      </small>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <>
-            {settings.aiProvider === 'claude-code' ? (
-              <select title="Claude model" value={settings.claudeModel} onChange={(event) => onSettings({ claudeModel: event.target.value })}>
-                {CLAUDE_MODELS.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {model.label}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <AgentModelPicker agent={settings.aiProvider} settings={settings} onSettings={onSettings} />
-            )}
-            <select
-              title="How hard the AI thinks. Higher is slower and costs more, but handles tricky parts better."
-              value={settings.claudeEffort ?? ''}
-              onChange={(event) => onSettings({ claudeEffort: event.target.value as ClaudeEffort })}
-            >
-              {CLAUDE_EFFORTS.map((effort) => (
-                <option key={effort.id} value={effort.id}>
-                  {effort.label}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
+        <AiPicker settings={settings} onSettings={onSettings} />
         <button title="Clear conversation" onClick={onClear} disabled={busy}>
           Clear
         </button>
@@ -229,32 +313,29 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
             </ul>
           </div>
         )}
-        {messages.map((message, index) => {
-          const { text, options } = splitOptions(message.text)
-          const isLatestAssistant = message.role === 'assistant' && !messages.slice(index + 1).some((later) => later.role === 'user' || later.role === 'assistant')
-          return (
-          <div key={message.id} className={`chat-message ${message.role}`}>
-            {message.thumbnails && message.thumbnails.length > 0 && (
-              <div className="message-thumbs">
-                {message.thumbnails.map((thumbnail, index) => (
-                  <img key={index} src={thumbnail} alt="" />
-                ))}
-              </div>
-            )}
-            {message.role === 'assistant' ? text : message.text}
-            {options.length > 0 && isLatestAssistant && !busy && (
-              <div className="chat-options">
-                {options.map((option) => (
-                  <button key={option} onClick={() => onSend(option)}>
-                    {option}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          )
-        })}
+        <ChatMessageList messages={messages} busy={working} onSend={(prompt) => submitText(prompt, false)} />
         {busy && <AiStatusCard activity={activity} />}
+        {queue.length > 0 && (
+          <div className="chat-queue">
+            <div className="chat-queue-title">Queued · sends when the AI finishes</div>
+            {queue.map((item) => (
+              <div key={item.id} className="chat-queued">
+                <span className="chat-queued-text">{item.prompt}</span>
+                {!isEmptyAttachments(item.attachments) && (
+                  <span className="chat-queued-clip" title="Has attachments">
+                    📎
+                  </span>
+                )}
+                <button title="Edit" onClick={() => editQueued(item)}>
+                  ✎
+                </button>
+                <button title="Remove from the queue" onClick={() => unqueue(item)}>
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       {needsKey && (
         <div className="chat-notice">
@@ -322,6 +403,8 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
           </div>
         )}
         <textarea
+          ref={composer}
+          rows={2}
           onPaste={(event) => {
             const files = [...event.clipboardData.files]
             if (files.length) {
@@ -330,14 +413,12 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
             }
           }}
           value={draft}
-          placeholder="Ask for a change... Drop or paste any file here. Right-click the model for more."
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault()
-              submit()
-            }
+          placeholder={working ? 'Type your next message; it waits until the AI finishes' : 'Ask for a change... Drop or paste any file here. Right-click the model for more.'}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            if (recallIndex !== -1) setRecallIndex(-1)
           }}
+          onKeyDown={onComposerKey}
         />
         <div className="chat-actions">
           <div className="chat-tools">
@@ -358,76 +439,36 @@ export function ChatPanel({ messages, busy, activity, settings, attachments, onA
               Auto view
             </label>
           </div>
-          {busy ? (
-            <button className="danger" onClick={onStop}>
-              Stop
-            </button>
-          ) : (
-            <button className="primary" onClick={submit} disabled={(!draft.trim() && !hasAttachments) || needsKey}>
-              Send
-            </button>
+          <div className="chat-send">
+            {working && (
+              <button className="danger" onClick={stop} title="Stop the AI (Esc)">
+                Stop
+              </button>
+            )}
+            {(!working || draft.trim() !== '' || hasAttachments) && (
+              <button className="primary" onClick={submit} disabled={(!draft.trim() && !hasAttachments) || needsKey} title={working ? 'Sends when the AI finishes' : 'Send (Enter)'}>
+                {working ? 'Queue' : 'Send'}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="chat-keys">
+          <span>
+            <kbd>Enter</kbd> {working ? 'queue' : 'send'}
+          </span>
+          <span>
+            <kbd>Shift</kbd> + <kbd>Enter</kbd> new line
+          </span>
+          <span>
+            <kbd>↑</kbd> earlier messages
+          </span>
+          {working && (
+            <span>
+              <kbd>Esc</kbd> stop
+            </span>
           )}
         </div>
       </div>
     </div>
-  )
-}
-
-const OPTION_PATTERN = /\[\[option:\s*([^\]]+?)\s*\]\]/gi
-
-function splitOptions(raw: string): { text: string; options: string[] } {
-  const options = [...raw.matchAll(OPTION_PATTERN)].map((match) => match[1])
-  const text = stripOutlineRequests(raw.replace(OPTION_PATTERN, '')).replace(/\n{3,}/g, '\n\n').trim()
-  const requested = outlineRequest(raw)
-  return { text: text || (requested ? `Cutting the shape out of image ${requested}…` : ''), options }
-}
-
-const MODEL_SETTING: Record<CliAgent, 'codexModel' | 'grokModel' | 'agyModel'> = {
-  codex: 'codexModel',
-  grok: 'grokModel',
-  agy: 'agyModel'
-}
-
-function AgentModelPicker({ agent, settings, onSettings }: { agent: CliAgent; settings: Settings; onSettings(update: Partial<Settings>): void }) {
-  const [models, setModels] = useState<{ id: string; label: string }[] | null>(null)
-  const key = MODEL_SETTING[agent]
-  const value = settings[key]
-
-  useEffect(() => {
-    setModels(null)
-    let current = true
-    window.studio.ai
-      .agentModels(agent)
-      .then((list) => current && setModels(list))
-      .catch(() => current && setModels([]))
-    return () => {
-      current = false
-    }
-  }, [agent])
-
-  if (models && !models.length) {
-    return (
-      <input
-        className="agent-model"
-        title="Model name, or leave empty for the CLI's default"
-        placeholder="Default model"
-        defaultValue={value}
-        key={agent}
-        onBlur={(event) => event.target.value.trim() !== value && onSettings({ [key]: event.target.value.trim() })}
-        onKeyDown={(event) => event.key === 'Enter' && (event.target as HTMLInputElement).blur()}
-      />
-    )
-  }
-  const options = models ?? []
-  return (
-    <select title="Model" value={value} onChange={(event) => onSettings({ [key]: event.target.value })}>
-      <option value="">{models ? 'Default model' : 'Loading models...'}</option>
-      {value && !options.some((model) => model.id === value) && <option value={value}>{value}</option>}
-      {options.map((model) => (
-        <option key={model.id} value={model.id}>
-          {model.label}
-        </option>
-      ))}
-    </select>
   )
 }

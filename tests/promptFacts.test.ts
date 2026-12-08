@@ -6,9 +6,7 @@ const preferences = (printer: string, process: string, filaments: string[]): Sli
   printer,
   process,
   filaments: filaments.map((preset) => ({ preset, colour: '#ffffff' })),
-  colorMap: {},
-  infill: '15%',
-  brim: false
+  colorMap: {}
 })
 
 describe('clampFitClearance', () => {

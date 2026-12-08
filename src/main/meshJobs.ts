@@ -1,6 +1,8 @@
 import type { Worker } from 'worker_threads'
 import createMeshWorker from './meshWorker?nodeWorker'
 import type { FinalizedMesh, MeshJob } from './meshWorker'
+import type { PrintObjectDecision, PrintSetup } from '@shared/types'
+import type { PrintObjectInput, PrintPaint, PrintProjectJob } from './printProject'
 
 let worker: Worker | null = null
 let nextId = 0
@@ -41,3 +43,11 @@ export const finalizeMesh = (passes: { color: string; path: string }[], checkPri
   run({ kind: 'finalize', passes, checkPrint })
 
 export const mergeStls = (stls: Uint8Array[]): Promise<Uint8Array> => run({ kind: 'merge', stls })
+
+export const decidePrint = (objects: PrintObjectInput[], setup: PrintSetup): Promise<PrintObjectDecision[]> => run({ kind: 'printDecisions', objects, setup })
+
+export const savePrintProject = (job: PrintProjectJob, outputPath: string): Promise<{ summary: string; decisions: PrintObjectDecision[] }> =>
+  run({ kind: 'printProject', job, outputPath })
+
+export const savePlain3mf = (parts: { color: string; stl: Uint8Array }[], name: string, paint: PrintPaint | null, outputPath: string): Promise<null> =>
+  run({ kind: 'plain3mf', parts, name, paint, outputPath })

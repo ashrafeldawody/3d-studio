@@ -794,7 +794,7 @@ function overhangIssue({ check, farReachingOverhang }: Findings): PrintIssue | n
     return {
       kind: 'overhang',
       severity: 'warning',
-      text: `About ${describeArea(area)} hangs in the air with nothing under it. It needs supports, or the part could be turned over.`,
+      text: `About ${describeArea(area)} hangs in the air with nothing under it. The slicer adds supports there by itself, so it prints as it is.`,
       ...at
     }
   }
@@ -883,8 +883,13 @@ export function describePrintCheck(check: PrintCheck): string {
   return ['Print check:', ...check.issues.map(issueLine)].join('\n')
 }
 
+const OVERHANG_FIX =
+  'For the overhang, change the shape so it prints without supports, for example a 45° slope or chamfer under it, or turn the part over. Do not add support parts; the slicer makes supports when they are needed.'
+
 export function printFixRequest(issues: PrintIssue[]): string {
   const single = issues.length === 1
   const intro = `The print check found ${single ? 'a problem' : 'these problems'} with the model. Please fix ${single ? 'it' : 'them'} and keep everything else the same:`
-  return [intro, ...issues.map((issue) => `- ${issue.text}${describeSpot(issue.at)}`)].join('\n')
+  const lines = [intro, ...issues.map((issue) => `- ${issue.text}${describeSpot(issue.at)}`)]
+  if (issues.some((issue) => issue.kind === 'overhang')) lines.push(OVERHANG_FIX)
+  return lines.join('\n')
 }

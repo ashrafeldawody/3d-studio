@@ -16,6 +16,7 @@ const api: StudioApi = {
     create: () => ipcRenderer.invoke('project:new'),
     open: () => ipcRenderer.invoke('project:open'),
     openPath: (dir) => ipcRenderer.invoke('project:openPath', dir),
+    recent: () => ipcRenderer.invoke('project:recent'),
     startup: () => ipcRenderer.invoke('project:startup'),
     quickCreate: (name) => ipcRenderer.invoke('project:quickCreate', name),
     createFromTemplate: (payload) => ipcRenderer.invoke('project:createFromTemplate', payload),
@@ -55,10 +56,12 @@ const api: StudioApi = {
     presets: (app) => ipcRenderer.invoke('slicer:presets', app),
     chooseOutput: (defaultName) => ipcRenderer.invoke('slicer:chooseOutput', defaultName),
     exportProject: (payload) => ipcRenderer.invoke('slicer:export', payload),
+    analyse: (payload) => ipcRenderer.invoke('slicer:analyse', payload),
     open: (path) => ipcRenderer.invoke('slicer:open', path)
   },
   ai: {
     models: (force) => ipcRenderer.invoke('ai:models', force),
+    localModels: () => ipcRenderer.invoke('ai:localModels'),
     agentModels: (agent) => ipcRenderer.invoke('ai:agentModels', agent),
     messages: () => ipcRenderer.invoke('ai:messages'),
     clear: () => ipcRenderer.invoke('ai:clear'),

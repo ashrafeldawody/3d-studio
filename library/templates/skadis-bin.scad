@@ -41,7 +41,7 @@ module bin_as_it_hangs() {
             }
   }
   translate([0, 0, -hooks_below_top])
-    skadis_mount(skadis_columns_that_fit(outside[0] - 8), outside[2] - hooks_below_top >= skadis_spacing() + 10);
+    skadis_mount(skadis_columns_that_fit(outside[0] - 8));
 }
 
 translate([0, 0, outside[2]]) bin_as_it_hangs();

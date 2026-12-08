@@ -38,7 +38,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--orca-acc
 """
 CHECK = {
     "issues": [
-        {"kind": "overhang", "severity": "warning", "text": "About 4.2 cm² hangs in the air with nothing under it. It needs supports, or the part could be turned over."},
+        {"kind": "overhang", "severity": "warning", "text": "About 4.2 cm² hangs in the air with nothing under it. The slicer adds supports there by itself, so it prints as it is."},
         {"kind": "thin", "severity": "warning", "text": "Some walls are only 0.5 mm thick, thinner than two printed lines (0.8 mm). They may not print or will be fragile."},
     ]
 }
@@ -89,6 +89,14 @@ def preview(**changes):
     return shown
 
 
+ASK = {"role": "assistant", "text": "Two quick details so the hook fits your headphones.\n[[question: Where will it hang?]]\n[[choice: On a wall, with screws (recommended)]]\n[[choice: Under a desk]]\n[[choice: On an IKEA SKÅDIS board]]\n[[question many: What should it have?]]\n[[choice: A cable clip]]\n[[choice: Rounded edges]]\n[[choice: My name on the front]]\n[[question: How wide is the headband, in mm?]]"}
+ASKED = MESSAGES[:1] + [{"role": "tool", "text": "Reading model.scad"}, {"role": "tool", "text": "Looking at preview.png"}, ASK]
+ANSWERED = ASKED + [
+    {"role": "user", "text": "Where will it hang? → Under a desk\nWhat should it have? → A cable clip, Rounded edges\nHow wide is the headband, in mm? → 42", "images": []},
+    {"role": "tool", "text": "Writing model.scad"},
+    {"role": "assistant", "text": "Made an under-desk hook for a **42 mm** headband, with a cable clip and rounded edges.\n[[option: Make it 10 mm longer]]"},
+]
+
 OBJECTS = {"type": "objects", "supported": True, "objects": [
     {"id": 1, "name": "bracket.stl", "size": "30 × 20 × 10 mm", "selected": True, "painted": False, "copies": 1, "mine": False},
     {"id": 2, "name": "Benchy", "size": "60 × 31 × 48 mm", "selected": False, "painted": False, "copies": 2, "mine": False},
@@ -105,6 +113,9 @@ SCENES = {
     "menu": {"state": base_state(messages=MESSAGES, preview=preview(), params=PARAMS), "click": ["#menu-button"]},
     "objects": {"state": base_state(design={"id": "d2", "title": "", "adopted": False}), "click": ["#menu-button", '#menu [data-action="objects"]'], "after": [OBJECTS]},
     "sketch": {"state": base_state(messages=MESSAGES, preview=preview(), params=PARAMS), "click": ["#draw"]},
+    "ask": {"state": base_state(messages=ASKED, preview=preview(), params=PARAMS)},
+    "answered": {"state": base_state(messages=ANSWERED, preview=preview(), params=PARAMS), "click": ["#stage-fold"]},
+    "queued": {"state": base_state(messages=MESSAGES[:6], preview=preview(revision=1), params=PARAMS, busy=True, status="Editing model.scad", started=-42), "type": ["Also make it red", "And add my name on it"]},
     "missing": {"state": base_state(design={"id": "d2", "title": "", "adopted": False}, openscad=False, providers=[{"id": "claude", "label": "Claude Code", "found": False}]), "templates": True},
 }
 
@@ -152,6 +163,7 @@ function play() {{
   var clicks = {json.dumps(scene.get("click", []))};
   var after = {json.dumps(scene.get("after", []))};
   clicks.forEach(function (selector) {{ var node = document.querySelector(selector); if (node) node.click(); }});
+  {json.dumps(scene.get("type", []))}.forEach(function (text) {{ var box = document.getElementById("prompt"); box.value = text; document.getElementById("send").click(); }});
   after.forEach(deliver);
 }}
 """

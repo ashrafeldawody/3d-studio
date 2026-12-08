@@ -6,7 +6,7 @@ hook_width = 16;
 hook_thickness = 5;
 plate_height = 62;
 plate_thickness = 4;
-with_lower_peg = true;
+with_lower_peg = false;
 
 width = max(hook_width, 6);
 arm = max(hook_thickness, 3);

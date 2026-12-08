@@ -10,7 +10,9 @@ import { whenOpenscadSettles } from '../openscadInstall'
 import { AiRunContext } from './context'
 import { runClaudeCode } from './claudeCode'
 import { runCliAgent } from './cliAgents'
-import { ApiMessage, runOpenRouter } from './openrouter'
+import { ApiMessage, runApiAgent } from './apiAgent'
+import { openRouterEndpoint } from './openrouter'
+import { localEndpoint } from './local'
 
 export interface ChatHost {
   emit(event: ChatEvent): void
@@ -88,7 +90,7 @@ export async function sendChat(
   host.emit({ type: 'busy', busy: true })
   try {
     const artworkNotes = importAttachedArtwork(request.dir, images, context.writeCode, addMessage)
-    const fileNotes = shareAttachedFiles(request.dir, request.attachments.files ?? [], settings.aiProvider === 'openrouter', addMessage)
+    const fileNotes = shareAttachedFiles(request.dir, request.attachments.files ?? [], settings.aiProvider === 'openrouter' || settings.aiProvider === 'local', addMessage)
     const labelled = images.map((image, index) => ({ label: `Image ${index + 1}: ${image.name}`, dataUrl: image.dataUrl }))
     if (settings.attachViewToAi && !images.some((image) => image.name.startsWith('Annotated'))) {
       const view = await host.captureView('iso')
@@ -117,7 +119,8 @@ export async function sendChat(
         if (result.isError) break
       } else {
         const transcript = (store.openrouterTranscript ?? []) as ApiMessage[]
-        store.openrouterTranscript = await runOpenRouter(context, prompt, transcript, first ? labelled : [])
+        const endpoint = provider === 'local' ? await localEndpoint(settings) : await openRouterEndpoint(settings)
+        store.openrouterTranscript = await runApiAgent(context, endpoint, prompt, transcript, first ? labelled : [])
         saveChat(request.dir, store)
       }
       first = false

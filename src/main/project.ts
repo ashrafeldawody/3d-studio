@@ -1,8 +1,8 @@
-import { FSWatcher, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, watch, writeFileSync } from 'fs'
+import { FSWatcher, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
 import { findParts } from '@shared/scad'
 import { LIBRARY_FILES } from '@shared/library'
-import type { ChatMessage, CliAgent, HistoryEntry, PlateSize, ProjectMeta, ProjectState, VectorArtwork } from '@shared/types'
+import type { ChatMessage, CliAgent, HistoryEntry, PlateSize, ProjectMeta, ProjectState, RecentProject, VectorArtwork } from '@shared/types'
 import { PaintRule, PaintedTriangle, parsePaintRules } from '@shared/paint'
 import { read3mf, readStl, safeName, writeBinaryStl } from './mesh'
 
@@ -99,6 +99,12 @@ export const isDraft = (dir: string): boolean => existsSync(draftFile(dir))
 
 export function projectName(dir: string): string {
   return readDraft(dir)?.name || basename(dir)
+}
+
+export function recentProjects(dirs: string[]): RecentProject[] {
+  return dirs
+    .filter((dir) => isProject(dir) && !isDraft(dir))
+    .map((dir) => ({ dir, name: projectName(dir), modifiedAt: statSync(join(dir, MODEL_FILE)).mtimeMs }))
 }
 
 export function createDraft(root: string, name: string, code = NEW_MODEL_TEMPLATE): string {

@@ -1,5 +1,6 @@
 import { spawn } from 'child_process'
-import { writeFileSync } from 'fs'
+import { readFileSync, writeFileSync } from 'fs'
+import { homedir } from 'os'
 import { basename, join } from 'path'
 import type { ClaudeEffort, CliAgent, Settings } from '@shared/types'
 import { studioDir } from '../project'
@@ -22,6 +23,7 @@ interface AgentState {
   sessionId?: string
   isError: boolean
   text: string
+  finished?: boolean
 }
 
 interface Reporter {
@@ -74,6 +76,8 @@ const EFFORTS: Record<CliAgent, Partial<Record<ClaudeEffort, string>>> = {
   agy: { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }
 }
 
+const CODEX_CONFIG_NOTICE = /unrecognized configuration setting|config\.toml/i
+
 const codex: AgentAdapter = {
   invocation({ settings, dir, prompt, instructions, sessionId, images }) {
     const options = ['--json', '--skip-git-repo-check', '-c', 'sandbox_mode="workspace-write"', '-c', `developer_instructions=${JSON.stringify(instructions)}`]
@@ -94,7 +98,11 @@ const codex: AgentAdapter = {
       if (item.type === 'file_change') {
         for (const change of item.changes ?? []) report.tool(`${change.kind === 'add' ? 'Writing' : 'Editing'} ${fileName(change.path)}`)
       }
-      if (item.type === 'error' && item.message) report.info(item.message)
+      if (item.type === 'error' && item.message && !CODEX_CONFIG_NOTICE.test(item.message)) report.info(item.message)
+    }
+    if (event.type === 'turn.completed') {
+      flush(state, report)
+      state.finished = true
     }
     if (event.type === 'turn.failed') {
       state.isError = true
@@ -227,6 +235,13 @@ export function runCliAgent(
     const state: AgentState = { sessionId, isError: false, text: '' }
     let buffer = ''
     let stderr = ''
+    let settled = false
+    const settle = (finish: () => void): void => {
+      if (settled) return
+      settled = true
+      context.signal.removeEventListener('abort', onAbort)
+      finish()
+    }
     const onAbort = (): void => {
       child.kill()
     }
@@ -242,6 +257,7 @@ export function runCliAgent(
         return
       }
       adapter.handle(event, state, report)
+      if (state.finished) settle(() => resolve({ sessionId: state.sessionId, isError: state.isError }))
     }
     child.stdout.on('data', (chunk: Buffer) => {
       buffer += chunk.toString()
@@ -277,8 +293,28 @@ export function runCliAgent(
   })
 }
 
+interface CodexModel {
+  slug?: string
+  display_name?: string
+  visibility?: string
+  priority?: number
+}
+
+function codexModels(): { id: string; label: string }[] {
+  try {
+    const home = process.env.CODEX_HOME || join(homedir(), '.codex')
+    const cache = JSON.parse(readFileSync(join(home, 'models_cache.json'), 'utf8')) as { models?: CodexModel[] }
+    return (cache.models ?? [])
+      .filter((model) => model.slug && model.visibility !== 'hide')
+      .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
+      .map((model) => ({ id: model.slug as string, label: model.display_name || (model.slug as string) }))
+  } catch {
+    return []
+  }
+}
+
 export function listAgentModels(agent: CliAgent): Promise<{ id: string; label: string }[]> {
-  if (agent === 'codex') return Promise.resolve([])
+  if (agent === 'codex') return Promise.resolve(codexModels())
   const executable = agentPath(loadSettings(), agent)
   return new Promise((resolve) => {
     const child = spawn(executable, ['models'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })

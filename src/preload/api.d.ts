@@ -1,6 +1,7 @@
 import type { AiReadiness } from '@shared/aiReadiness'
 import type { OpenscadStatus } from '@shared/openscad'
 import type { PaintRule, PaintedTriangle } from '@shared/paint'
+import type { PrintSetup } from '@shared/printSetup'
 import type {
   RenderedObject,
   CliAgent,
@@ -20,7 +21,10 @@ import type {
   RenderResult,
   Settings,
   SlicerApp,
-  SlicerExportRequest,
+  PrintObjectDecision,
+  PrintRequest,
+  RecentProject,
+  SlicerObject,
   SlicerPresetList,
   ViewName
 } from '@shared/types'
@@ -40,6 +44,7 @@ export interface StudioApi {
     create(): Promise<ProjectState | null>
     open(): Promise<ProjectState | null>
     openPath(dir: string): Promise<ProjectState>
+    recent(): Promise<RecentProject[]>
     startup(): Promise<ProjectState | null>
     quickCreate(name: string): Promise<ProjectState>
     createFromTemplate(payload: { name: string; code: string }): Promise<ProjectState>
@@ -78,11 +83,13 @@ export interface StudioApi {
   slicer: {
     presets(app: SlicerApp): Promise<SlicerPresetList>
     chooseOutput(defaultName: string): Promise<string | null | undefined>
-    exportProject(payload: { request: SlicerExportRequest; code: string; ops: Operation[] }): Promise<string>
+    exportProject(payload: { request: PrintRequest; code: string; ops: Operation[] }): Promise<string>
+    analyse(payload: { objects: SlicerObject[]; setup: PrintSetup; code: string; ops: Operation[] }): Promise<PrintObjectDecision[]>
     open(path: string): Promise<string>
   }
   ai: {
     models(force?: boolean): Promise<OpenRouterModel[]>
+    localModels(): Promise<{ url: string; models: string[] }>
     agentModels(agent: CliAgent): Promise<{ id: string; label: string }[]>
     messages(): Promise<ChatMessage[]>
     clear(): Promise<void>

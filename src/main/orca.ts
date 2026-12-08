@@ -1,14 +1,12 @@
 import { app } from 'electron'
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { join } from 'path'
-import { strToU8, zipSync } from 'fflate'
-import type { SlicerApp, SlicerExportRequest, SlicerPresetList } from '@shared/types'
+import type { PrintProfile, SlicerApp, SlicerPresetList } from '@shared/types'
 import { SLICER_APP_LABEL } from '@shared/types'
-import { CONTENT_TYPES_XML, Painter, RELS_XML, Triangle, Vec3, escapeXml, meshXml, paintStatesFor } from './mesh'
+import type { ProfileConfig } from './printProject'
 
 const META_KEYS = new Set(['name', 'inherits', 'from', 'instantiation', 'setting_id', 'type', 'description', 'renamed_from', 'is_custom_defined'])
 const SKIPPED_FILAMENT_KEYS = new Set(['compatible_printers', 'compatible_prints', 'compatible_printers_condition', 'compatible_prints_condition'])
-const PLATE_GAP = 10
 const APP_ORDER: SlicerApp[] = ['bambu', 'snapmaker', 'orca']
 const FALLBACK: Record<SlicerApp, SlicerApp[]> = {
   bambu: ['bambu', 'orca', 'snapmaker'],
@@ -167,11 +165,13 @@ function resolvePreset(presets: Map<string, Preset>, name: string): Preset {
 
 const first = (value: unknown): unknown => (Array.isArray(value) && value.length ? value[0] : value)
 
-function buildProjectConfig(presets: Map<string, Preset>, request: SlicerExportRequest): Preset {
+const PROFILE_SETTINGS: Record<string, string> = { enable_prime_tower: '0' }
+
+function buildProjectConfig(presets: Map<string, Preset>, profile: PrintProfile): Preset {
   const config: Preset = {}
-  Object.assign(config, resolvePreset(presets, request.printer))
-  Object.assign(config, resolvePreset(presets, request.process))
-  const filamentNames = request.filaments.map((filament) => filament.preset)
+  Object.assign(config, resolvePreset(presets, profile.printer))
+  Object.assign(config, resolvePreset(presets, profile.process))
+  const filamentNames = profile.filaments.map((filament) => filament.preset)
   const filamentConfigs = filamentNames.map((name) => resolvePreset(presets, name))
   const keys = new Set<string>()
   filamentConfigs.forEach((filament) => Object.keys(filament).forEach((key) => keys.add(key)))
@@ -185,158 +185,32 @@ function buildProjectConfig(presets: Map<string, Preset>, request: SlicerExportR
     config[key] = filamentConfigs.map((filament) => first(filament[key] ?? baseValue))
   }
   const count = filamentNames.length
-  config.filament_colour = request.filaments.map((filament) => filament.colour || '#161616')
-  config.printer_settings_id = request.printer
-  config.print_settings_id = request.process
+  config.filament_colour = profile.filaments.map((filament) => filament.colour || '#161616')
+  config.printer_settings_id = profile.printer
+  config.print_settings_id = profile.process
   config.filament_settings_id = filamentNames
   config.flush_volumes_matrix = new Array(count * count).fill('0')
   config.flush_volumes_vector = new Array(2 * count).fill('0')
-  Object.assign(config, request.settings)
-  config.different_settings_to_system = [Object.keys(request.settings).join(';'), ...new Array(count).fill(''), '']
-  if (!config.version) config.version = request.app === 'bambu' ? '1.9.1' : '2.3.1'
+  Object.assign(config, PROFILE_SETTINGS)
+  config.different_settings_to_system = [Object.keys(PROFILE_SETTINGS).join(';'), ...new Array(count).fill(''), '']
+  if (!config.version) config.version = profile.app === 'bambu' ? '1.9.1' : '2.3.1'
   config.name = 'project_settings'
   config.from = 'project'
   return config
 }
 
-function bedSize(config: Preset): [number, number, number, number] {
+export function bedOf(config: Preset): [number, number, number, number] {
   const area = (config.printable_area as string[] | undefined) ?? ['0x0', '250x0', '250x250', '0x250']
   const xs = area.map((point) => Number(point.split('x')[0]))
   const ys = area.map((point) => Number(point.split('x')[1]))
   return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
 }
 
-function arrange(footprints: [number, number][], bed: [number, number, number, number]): { positions: [number, number][]; overflow: boolean } {
-  const [x0, y0, x1, y1] = bed
-  const positions: [number, number][] = []
-  let cursorX = x0 + PLATE_GAP
-  let cursorY = y0 + PLATE_GAP
-  let rowHeight = 0
-  for (const [width, depth] of footprints) {
-    if (cursorX + width > x1 - PLATE_GAP && cursorX > x0 + PLATE_GAP) {
-      cursorX = x0 + PLATE_GAP
-      cursorY += rowHeight + PLATE_GAP
-      rowHeight = 0
-    }
-    positions.push([cursorX + width / 2, cursorY + depth / 2])
-    cursorX += width + PLATE_GAP
-    rowHeight = Math.max(rowHeight, depth)
-  }
-  return { positions, overflow: cursorY + rowHeight > y1 - PLATE_GAP + 0.01 }
-}
-
-export interface SlicerObjectPart {
-  color: string
-  triangles: Triangle[]
-}
-
-export interface SlicerObjectMesh {
-  name: string
-  filament: number
-  copies: number
-  parts: SlicerObjectPart[]
-}
-
-export function buildSlicerProject(request: SlicerExportRequest, meshes: SlicerObjectMesh[], painter: Painter | null = null): string {
-  const presets = presetsFor(request.app)
+export function profileConfig(profile: PrintProfile): { profile: ProfileConfig; bed: [number, number, number, number] } {
+  const presets = presetsFor(profile.app)
   if (!presets.size) {
-    throw new Error(`No presets for ${SLICER_APP_LABEL[request.app]} were found. Install it, open it once, then export again. STL and 3MF still open in any slicer.`)
+    throw new Error(`No presets for ${SLICER_APP_LABEL[profile.app]} were found. Install it and open it once, or save without a slicer profile.`)
   }
-  const config = buildProjectConfig(presets, request)
-  const bed = bedSize(config)
-  const objects: { mesh: SlicerObjectMesh; offset: Vec3; footprint: [number, number] }[] = []
-  for (const mesh of meshes) {
-    if (!mesh.parts.some((part) => part.triangles.length)) throw new Error(`"${mesh.name}" is empty.`)
-    const min: Vec3 = [Infinity, Infinity, Infinity]
-    const max: Vec3 = [-Infinity, -Infinity, -Infinity]
-    for (const triangle of mesh.parts.flatMap((part) => part.triangles)) {
-      for (const point of triangle) {
-        for (let axis = 0; axis < 3; axis++) {
-          min[axis] = Math.min(min[axis], point[axis])
-          max[axis] = Math.max(max[axis], point[axis])
-        }
-      }
-    }
-    const offset: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, min[2]]
-    for (let copy = 0; copy < Math.max(1, mesh.copies); copy++) {
-      objects.push({ mesh, offset, footprint: [max[0] - min[0], max[1] - min[1]] })
-    }
-  }
-  const { positions, overflow } = arrange(
-    objects.map((object) => object.footprint),
-    bed
-  )
-  let nextId = 1
-  const resources: string[] = []
-  const buildItems: string[] = []
-  const settingsXml: string[] = []
-  const plateXml: string[] = []
-  const filamentCount = Math.max(1, request.filaments.length)
-  const filamentFor = (color: string, fallback: number): number => {
-    const mapped = color ? request.colorMap[color] : undefined
-    return Math.min(filamentCount, Math.max(1, mapped ?? fallback))
-  }
-  objects.forEach((object, index) => {
-    const name = escapeXml(object.mesh.name)
-    const parts = object.mesh.parts.filter((part) => part.triangles.length)
-    const partXml: string[] = []
-    const components: string[] = []
-    for (const part of parts) {
-      const partId = nextId++
-      const filament = filamentFor(part.color, object.mesh.filament)
-      const partName = parts.length > 1 ? escapeXml(`${object.mesh.name} - filament ${filament}${part.color ? ` (${part.color})` : ''}`) : name
-      const paintStates = paintStatesFor(part.triangles, part.color, painter, (color) => filamentFor(color, filament))
-      resources.push(`<object id="${partId}" type="model">${meshXml(part.triangles, object.offset, paintStates)}</object>`)
-      components.push(`<component objectid="${partId}"/>`)
-      partXml.push(
-        [
-          `    <part id="${partId}" subtype="normal_part">`,
-          `      <metadata key="name" value="${partName}"/>`,
-          `      <metadata key="extruder" value="${filament}"/>`,
-          '    </part>'
-        ].join('\n')
-      )
-    }
-    const objectId = nextId++
-    resources.push(`<object id="${objectId}" type="model"><components>${components.join('')}</components></object>`)
-    const [x, y] = positions[index]
-    buildItems.push(`<item objectid="${objectId}" transform="1 0 0 0 1 0 0 0 1 ${x.toFixed(3)} ${y.toFixed(3)} 0" printable="1"/>`)
-    const objectFilament = filamentFor(parts[0]?.color ?? '', object.mesh.filament)
-    settingsXml.push(
-      [
-        `  <object id="${objectId}">`,
-        `    <metadata key="name" value="${name}"/>`,
-        `    <metadata key="extruder" value="${objectFilament}"/>`,
-        ...partXml,
-        '  </object>'
-      ].join('\n')
-    )
-    plateXml.push(
-      `    <model_instance>\n      <metadata key="object_id" value="${objectId}"/>\n      <metadata key="instance_id" value="0"/>\n    </model_instance>`
-    )
-  })
-  const model =
-    '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" ' +
-    'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">\n' +
-    '<metadata name="Application">BambuStudio-01.10.00.00</metadata>\n' +
-    '<metadata name="BambuStudio:3mfVersion">1</metadata>\n' +
-    `<metadata name="Title">${escapeXml(request.title)}</metadata>\n` +
-    `<resources>\n${resources.join('\n')}\n</resources>\n<build>\n${buildItems.join('\n')}\n</build>\n</model>\n`
-  const modelSettings =
-    '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' +
-    settingsXml.join('\n') +
-    '\n  <plate>\n    <metadata key="plater_id" value="1"/>\n    <metadata key="locked" value="false"/>\n' +
-    plateXml.join('\n') +
-    '\n  </plate>\n</config>\n'
-  const archive = zipSync({
-    '[Content_Types].xml': strToU8(CONTENT_TYPES_XML),
-    '_rels/.rels': strToU8(RELS_XML),
-    '3D/3dmodel.model': strToU8(model),
-    'Metadata/model_settings.config': strToU8(modelSettings),
-    'Metadata/project_settings.config': strToU8(JSON.stringify(config, null, 4))
-  })
-  writeFileSync(request.outputPath, archive)
-  const plate = `${(bed[2] - bed[0]).toFixed(0)} x ${(bed[3] - bed[1]).toFixed(0)} mm`
-  return `${objects.length} object(s) on a ${plate} plate${overflow ? ' (warning: they may not all fit on one plate)' : ''}`
+  const config = buildProjectConfig(presets, profile)
+  return { profile: { config, filamentColours: profile.filaments.map((filament) => filament.colour || '#161616') }, bed: bedOf(config) }
 }

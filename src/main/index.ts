@@ -1,13 +1,15 @@
 import { BrowserWindow, app, dialog, ipcMain, shell } from 'electron'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { basename, dirname, extname, join } from 'path'
-import type { ChatAttachments, CliAgent, Operation, ProjectMeta, ProjectState, RenderResult, SlicerApp, SlicerExportRequest, VectorArtwork, ViewName } from '@shared/types'
-import { Painter, analyseMesh, readStl, splitIntoPieces, write3mf } from './mesh'
-import { PaintedTriangle, createPaintIndex, paintTriangleColors } from '@shared/paint'
+import type { ChatAttachments, CliAgent, Operation, PrintRequest, PrintSetup, ProjectMeta, ProjectState, RenderResult, SlicerApp, SlicerObject, VectorArtwork, ViewName } from '@shared/types'
+import { analyseMesh, readStl } from './mesh'
+import type { PaintedTriangle } from '@shared/paint'
 import { buildAppMenu } from './menu'
 import { cancelObjectRenders, cancelRender, renderModel, renderObjects } from './openscad'
 import { traceOutline } from './outline'
-import { buildSlicerProject, listSlicerPresets } from './orca'
+import { listSlicerPresets, profileConfig } from './orca'
+import { decidePrint, savePlain3mf, savePrintProject } from './meshJobs'
+import type { PrintObjectInput, PrintPaint } from './printProject'
 import {
   appendImportedMeshes,
   codeForImportedMeshes,
@@ -27,6 +29,7 @@ import {
   moveProject,
   projectName,
   readCode,
+  recentProjects,
   removeEmptyDrafts,
   saveMeta,
   readPaint,
@@ -46,6 +49,7 @@ import { aiReadiness } from '@shared/aiReadiness'
 import { chatEventReachesProject } from '@shared/chat'
 import { chatMessages, clearChat, sendChat, stopChat, stopChatIn } from './ai/session'
 import { listOpenRouterModels } from './ai/openrouter'
+import { listLocalModels } from './ai/local'
 import { listAgentModels } from './ai/cliAgents'
 
 let window: BrowserWindow | null = null
@@ -180,11 +184,10 @@ function liveCode(): Promise<string | null> {
   })
 }
 
-function projectPainter(dir: string): Painter | null {
-  const manual = createPaintIndex(readPaint(dir))
+function projectPaint(dir: string): PrintPaint | null {
+  const manual = readPaint(dir)
   const rules = readPaintRules(dir)
-  if (!manual.size && !rules.length) return null
-  return (triangles) => paintTriangleColors(triangles, rules, manual)
+  return manual.length || rules.length ? { manual, rules } : null
 }
 
 function openProject(dir: string): ProjectState {
@@ -473,6 +476,8 @@ function registerIpc(): void {
     return openProject(dir)
   })
 
+  ipcMain.handle('project:recent', () => recentProjects(loadSettings().recentProjects))
+
   ipcMain.handle('project:openPath', (_event, dir: string) => {
     if (!isProject(dir)) throw new Error(`No project found at ${dir}`)
     return openProject(dir)
@@ -570,11 +575,7 @@ function registerIpc(): void {
     const result = await renderModel({ dir, code: payload.code, ops: payload.ops, part: payload.part, outputName: 'export-mesh.stl', channel: `${dir}:export` })
     if (!result.ok || !result.stl) throw new Error(result.errors.map((error) => error.text).join('\n') || 'Render failed')
     if (payload.format === 'stl') writeFileSync(choice.filePath, result.stl)
-    else {
-      const parts = result.parts ?? [{ color: '', stl: result.stl }]
-      const pieces = splitIntoPieces(parts.map((part) => ({ color: part.color, triangles: readStl(part.stl) })), name)
-      writeFileSync(choice.filePath, write3mf(pieces, name, projectPainter(dir)))
-    }
+    else await savePlain3mf(result.parts ?? [{ color: '', stl: result.stl }], name, projectPaint(dir), choice.filePath)
     return choice.filePath
   })
 
@@ -590,31 +591,51 @@ function registerIpc(): void {
     return choice.canceled ? null : choice.filePath
   })
 
-  ipcMain.handle('slicer:export', async (_event, payload: { request: SlicerExportRequest; code: string; ops: Operation[] }) => {
-    const dir = requireProject()
-    const meshes = []
-    for (const [index, object] of payload.request.objects.entries()) {
-      const result = await renderModel({
-        dir,
-        code: payload.code,
-        ops: payload.ops,
-        part: object.part,
-        outputName: `export-${index}.stl`,
-        channel: `${dir}:export`
-      })
-      if (!result.ok || !result.stl) {
-        throw new Error(`"${object.name}" did not render: ${result.errors.map((error) => error.text).join('; ')}`)
+  const printObjects = async (dir: string, objects: SlicerObject[], code: string, ops: Operation[], channel: string): Promise<PrintObjectInput[]> => {
+    const rendered = new Map<string, PrintObjectInput['parts']>()
+    const inputs: PrintObjectInput[] = []
+    for (const object of objects) {
+      let parts = rendered.get(object.part)
+      if (!parts) {
+        const result = await renderModel({ dir, code, ops, part: object.part, outputName: `${channel}-${rendered.size}.stl`, channel: `${dir}:${channel}` })
+        if (!result.ok || !result.stl) throw new Error(`"${object.name}" did not render: ${result.errors.map((error) => error.text).join('; ')}`)
+        parts = result.parts ?? [{ color: '', stl: result.stl }]
+        rendered.set(object.part, parts)
       }
-      const parts = (result.parts ?? [{ color: '', stl: result.stl }]).map((part) => ({ color: part.color, triangles: readStl(part.stl) }))
-      for (const piece of splitIntoPieces(parts, object.name)) meshes.push({ name: piece.name, filament: object.filament, copies: object.copies, parts: piece.parts })
+      inputs.push({ name: object.name, filament: object.filament, copies: object.copies, parts })
     }
-    const summary = buildSlicerProject(payload.request, meshes, projectPainter(dir))
-    return `${payload.request.outputPath}: ${summary}`
+    return inputs
+  }
+
+  ipcMain.handle('slicer:analyse', async (_event, payload: { objects: SlicerObject[]; setup: PrintSetup; code: string; ops: Operation[] }) => {
+    const dir = requireProject()
+    return decidePrint(await printObjects(dir, payload.objects, payload.code, payload.ops, 'analyse'), payload.setup)
+  })
+
+  ipcMain.handle('slicer:export', async (_event, payload: { request: PrintRequest; code: string; ops: Operation[] }) => {
+    const dir = requireProject()
+    const { request } = payload
+    const chosen = request.profile ? profileConfig(request.profile) : null
+    const objects = await printObjects(dir, request.objects, payload.code, payload.ops, 'export')
+    const { summary } = await savePrintProject(
+      {
+        objects,
+        setup: request.setup,
+        colorMap: request.colorMap,
+        title: request.title,
+        bed: chosen?.bed ?? [0, 0, request.plate.x, request.plate.y],
+        paint: projectPaint(dir),
+        profile: chosen?.profile ?? null
+      },
+      request.outputPath
+    )
+    return `Saved ${request.outputPath}. ${summary}`
   })
 
   ipcMain.handle('slicer:open', (_event, path: string) => shell.openPath(path))
 
   ipcMain.handle('ai:models', (_event, force: boolean) => listOpenRouterModels(force))
+  ipcMain.handle('ai:localModels', () => listLocalModels(loadSettings()))
   ipcMain.handle('ai:agentModels', (_event, agent: CliAgent) => listAgentModels(agent))
   ipcMain.handle('ai:messages', () => (currentDir ? chatMessages(currentDir) : []))
   ipcMain.handle('ai:clear', () => {

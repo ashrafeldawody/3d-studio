@@ -1,4 +1,5 @@
 import json
+import math
 import shutil
 import sys
 import tempfile
@@ -503,22 +504,23 @@ class SkadisTests(unittest.TestCase):
         low, high = result["low"], result["high"]
         width = high[0] - low[0]
         tall = high[2] - low[2]
-        self.assertAlmostEqual(width, 4.6, places=2)
+        self.assertAlmostEqual(width, 4.4, places=2)
         self.assertLess(width, 5)
-        self.assertLess(tall, 15)
-        self.assertAlmostEqual(low[2], -14.5, places=2)
-        self.assertAlmostEqual(high[2], -1.5, places=2)
+        self.assertAlmostEqual(low[2], -12.5, places=2)
+        self.assertAlmostEqual(high[2], -2.5, places=2)
         self.assertAlmostEqual(high[1], 8.8, places=2)
+        slot_opening_at_hook_width = 15 - 5 + 2 * math.sqrt(2.5 ** 2 - (width / 2) ** 2)
+        self.assertLessEqual(tall + 1, slot_opening_at_hook_width)
         gap_behind_board = 5.6 - 5
         self.assertGreater(gap_behind_board, 0.3)
         self.assertLess(gap_behind_board, 1)
-        drop_once_through = 15 - 6
-        self.assertGreaterEqual(drop_once_through, 7)
+        drop_once_through = 15 - 5
+        self.assertGreaterEqual(drop_once_through, 5)
 
     def test_hook_columns_are_forty_apart_with_pegs_forty_below(self):
         result = self.bounds_of("mount", "skadis_mount(3, true);")
         low, high = result["low"], result["high"]
-        self.assertAlmostEqual(high[0] - low[0], 80 + 4.6, places=2)
+        self.assertAlmostEqual(high[0] - low[0], 80 + 4.4, places=2)
         self.assertAlmostEqual(low[2], -40 - 7.5, places=2)
 
     def test_panel_has_the_staggered_slot_pattern(self):

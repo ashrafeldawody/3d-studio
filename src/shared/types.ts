@@ -1,3 +1,5 @@
+import type { PrintSetup } from './printSetup'
+export type { PrintSetup }
 import type { PaintedTriangle } from './paint'
 
 export type Axis = 'x' | 'y' | 'z'
@@ -101,7 +103,9 @@ export interface ProjectState extends ProjectMeta {
 
 export type CliAgent = 'codex' | 'grok' | 'agy'
 
-export type AiProvider = 'openrouter' | 'claude-code' | CliAgent
+export type AiProvider = 'openrouter' | 'local' | 'claude-code' | CliAgent
+
+export type AiBuildMode = 'auto' | 'blocks' | 'code'
 
 export type ClaudeEffort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -119,6 +123,9 @@ export interface Settings {
   agyModel: string
   openrouterApiKey: string
   openrouterModel: string
+  localUrl: string
+  localModel: string
+  aiBuildMode: AiBuildMode
   aiProvider: AiProvider
   autoRender: boolean
   autoFixRenderErrors: boolean
@@ -131,6 +138,7 @@ export interface Settings {
   printerName: string
   recentProjects: string[]
   slicerPreferences: Partial<Record<SlicerApp, SlicerPreferences>>
+  printPreferences: PrintPreferences | null
   fitClearance: number
 }
 
@@ -154,6 +162,7 @@ export interface OpenRouterModel {
   contextLength: number
   vision: boolean
   tools: boolean
+  free: boolean
 }
 
 export type SlicerApp = 'bambu' | 'snapmaker' | 'orca'
@@ -184,9 +193,18 @@ export interface SlicerPreferences {
   process: string
   filaments: SlicerFilament[]
   colorMap: Record<string, number>
-  infill: string
-  brim: boolean
-  openAfterSave?: boolean
+}
+
+export interface PrintPreferences {
+  setup: PrintSetup
+  openAfterSave: boolean
+  profileApp: SlicerApp | ''
+}
+
+export interface RecentProject {
+  dir: string
+  name: string
+  modifiedAt: number
 }
 
 export interface SlicerObject {
@@ -196,16 +214,30 @@ export interface SlicerObject {
   copies: number
 }
 
-export interface SlicerExportRequest {
-  outputPath: string
-  title: string
+export interface PrintProfile {
   app: SlicerApp
   printer: string
   process: string
   filaments: SlicerFilament[]
+}
+
+export interface PrintRequest {
+  outputPath: string
+  title: string
   objects: SlicerObject[]
   colorMap: Record<string, number>
-  settings: Record<string, string>
+  setup: PrintSetup
+  plate: { x: number; y: number }
+  profile?: PrintProfile
+}
+
+export interface PrintObjectDecision {
+  name: string
+  support: boolean
+  supportReason: string
+  brim: boolean
+  brimWidth: number
+  brimReason: string
 }
 
 export type ViewName = 'iso' | 'top' | 'front' | 'right' | 'back' | 'left' | 'bottom'
@@ -220,7 +252,7 @@ export type MenuCommand =
   | { type: 'save' }
   | { type: 'saveAs' }
   | { type: 'export'; format: 'stl' | '3mf' }
-  | { type: 'slicer'; app: SlicerApp }
+  | { type: 'print' }
   | { type: 'closeProject' }
   | { type: 'settings' }
   | { type: 'undo' }
